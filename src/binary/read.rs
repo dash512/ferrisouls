@@ -356,30 +356,33 @@ impl<'a> BinaryReader<'a> {
     where
         T: Readable + PartialEq + Debug,
     {
+        let pos = self.position();
         let found = self.read::<T>()?;
 
         if found != expected {
-            return Err(assertion_failed(&found, &expected, self.position()));
+            return Err(assertion_failed(&found, &expected, pos));
         }
 
         Ok(found)
     }
 
     pub fn assert_varint(&mut self, expected: i64) -> Result<i64> {
+        let pos = self.position();
         let found = self.read_varint()?;
 
         if found != expected {
-            return Err(assertion_failed(&found, &expected, self.position()));
+            return Err(assertion_failed(&found, &expected, pos));
         }
 
         Ok(found)
     }
 
     pub fn assert_bytes(&mut self, expected: &[u8]) -> Result<Vec<u8>> {
+        let pos = self.position();
         let found = self.read_slice(expected.len())?;
 
         if found != expected {
-            return Err(assertion_failed(&found, &expected, self.position()));
+            return Err(assertion_failed(&found, &expected, pos));
         }
 
         Ok(found.to_vec())
