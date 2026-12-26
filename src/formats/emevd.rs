@@ -384,16 +384,18 @@ impl Event {
                     Instruction::from_reader(reader, version, offsets.clone())?
                 );
             }
+            reader.step_out()?;
         }
 
         let mut parameters = Vec::with_capacity(param_count);
         if param_count > 0 {
             reader.step_in(offsets.parameters + params_offset)?;
-            for _ in 0..instruction_count {
+            for _ in 0..param_count {
                 parameters.push(
                     Parameter::from_reader(reader)?
                 );
             }
+            reader.step_out()?;
         }
         
         Ok(Self {
