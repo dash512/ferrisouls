@@ -128,15 +128,6 @@ pub mod header_structs {
                 compressed_size: compressed,
             }
         }
-
-        pub fn compressed_size(&self) -> u32 {
-            self.compressed_size
-        }
-
-        pub fn decompressed_size(&self) -> u32 {
-            self.decompressed_size
-        }
-
     }
     
     impl IO for DCPHeader {
@@ -188,23 +179,23 @@ pub mod header_structs {
     /// NOTE: Not asserting the five 'version' fields so that we can guess when a new format is available.
     pub struct DCXHeader {
         dcx: [u8; 4], // asserted b"DCX\0"
-        version1: u32, // [0x10000, 0x11000]
+        pub version1: u32, // [0x10000, 0x11000]
         unk1: u32, // asserted 0x18
         unk2: u32, // asserted 0x24
-        version2: u32, // [0x24, 0x44]
-        version3: u32, //  [0x2C, 0x4C, `0x50 + chunk_count * 0x10` (DCX_EDGE)]
+        pub version2: u32, // [0x24, 0x44]
+        pub version3: u32, //  [0x2C, 0x4C, `0x50 + chunk_count * 0x10` (DCX_EDGE)]
         dcs: [u8; 4], // asserted b"DCS\0"
         pub decompressed_size: u32,
         pub compressed_size: u32,
         dcp: [u8; 4], // asserted b"DCP\0"
-        compression_type: [u8; 4], // asserted (b"ZSTD", b"EDGE", b"DFLT", b"KRAK")
+        pub compression_type: [u8; 4], // asserted (b"ZSTD", b"EDGE", b"DFLT", b"KRAK")
         unk3: u32, // asserted 0x20
-        compression_level: u8, // [6, 8, 9, variable (DCX_ZSTD)]
+        pub compression_level: u8, // [6, 8, 9, variable (DCX_ZSTD)]
         _compression_level_pad: [u8; 3], // 3 * b"\0" padding
-        version5: u32, // [0, 0x10000]
-        version6: u32, // [0, 0xF000000]
+        pub version5: u32, // [0, 0x10000]
+        pub version6: u32, // [0, 0xF000000]
         unk4: u32, // asserted 0
-        version7: u32, // [0x10100, 0x101000]
+        pub version7: u32, // [0x10100, 0x101000]
     }
     
     impl DCXHeader {
@@ -271,18 +262,6 @@ pub mod header_structs {
                 version7: self.version7,
             }
         } 
-    
-        pub fn compressed_size(&self) -> u32 {
-            self.compressed_size
-        }
-
-        pub fn decompressed_size(&self) -> u32 {
-            self.decompressed_size
-        }
-        
-        pub fn compression_type(&self) -> [u8;4] {
-            self.compression_type
-        }
     }
     
     impl IO for DCXHeader {
@@ -314,7 +293,7 @@ pub mod header_structs {
                 return Err(format!("Compression type `{:?}` is Invalid!", compression_type).into());
             }
 
-            reader.assert::<u32>(0x20)?; //unk3
+            reader.assert::<u32>(0x20)?; //DCP header size
 
             let compression_level = reader.read_u8()?;
             reader.assert_bytes(b"\0\0\0")?; // compression level pad
@@ -392,8 +371,8 @@ pub mod header_structs {
     impl fmt::Debug for DCXHeader {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             let mut debug = f.debug_struct("DCXHeader");
-            debug.field("Compressed Size", &self.compressed_size());
-            debug.field("Uncompressed Size", &self.decompressed_size());
+            debug.field("Compressed Size", &self.compressed_size);
+            debug.field("Uncompressed Size", &self.decompressed_size);
             debug.field("Version Info", &self.get_version_info());
 
             debug.finish()
@@ -858,6 +837,7 @@ impl CompressSettings {
 
 pub struct Decompress;
 pub struct Compress;
+pub struct Verify;
 
 impl Decompress {
     ///Decompresses raw bytes with Zlib. Expects no DCX magic or header. 
@@ -889,7 +869,7 @@ impl Decompress {
             subheader.last_block_decompressed_size
         };
 
-        let expected_last_block = header.decompressed_size() % 0x10000;
+        let expected_last_block = header.decompressed_size % 0x10000;
         if last_block != 0x10000 && last_block != expected_last_block {
             return Err(DCXError::invalid_data(
                 "DCX_EDGE subheader 'last_block_decompressed_size' does not match expected value."
@@ -906,7 +886,7 @@ impl Decompress {
             .checked_add(subheader.dca_size)
             .ok_or(DCXError::invalid_data("DCX_EDGE chunk data offset overflowed."))?;
 
-        let mut decompressed = Vec::with_capacity(header.decompressed_size() as usize);
+        let mut decompressed = Vec::with_capacity(header.decompressed_size as usize);
 
         for i in 0..subheader.chunk_count {
             reader.assert::<u32>(0u32)?;
@@ -964,7 +944,7 @@ impl Decompress {
             decompressed.extend_from_slice(&decompressed_chunk);
         }
 
-        if decompressed.len() != header.decompressed_size() as usize {
+        if decompressed.len() != header.decompressed_size as usize {
             return Err(DCXError::invalid_data(
                 "Decompressed data length does not match expect value from header."
             ).into());
@@ -1115,13 +1095,13 @@ impl Decompress {
 
                 let dcpheader = DCPHeader::from_reader(&mut reader)?;
 
-                let compressed = reader.read_bytes(dcpheader.compressed_size() as usize)?;
+                let compressed = reader.read_bytes(dcpheader.compressed_size as usize)?;
 
                 let mut decoder = ZlibDecoder::new(&compressed[..]);
                 let mut decompressed = Vec::new();
                 decoder.read_to_end(&mut decompressed)?;
 
-                let decompressed_size = dcpheader.decompressed_size() as usize;
+                let decompressed_size = dcpheader.decompressed_size as usize;
 
                 if decompressed.len() != decompressed_size {
                     return Err(DCXError::invalid_data("Decompressed data length does not match expect value from header.").into());
@@ -1143,8 +1123,8 @@ impl Decompress {
                 reader.assert_bytes(b"DCA\0")?;
                 reader.assert::<u32>(8)?;
 
-                let compressed_size = dcxheader.compressed_size() as usize;
-                let decompressed_size = dcxheader.decompressed_size() as usize;
+                let compressed_size = dcxheader.compressed_size as usize;
+                let decompressed_size = dcxheader.decompressed_size as usize;
 
                 let compressed = reader.read_bytes(compressed_size)?;
 
@@ -1167,8 +1147,8 @@ impl Decompress {
                 reader.assert_bytes(b"DCA\0")?;
                 reader.assert::<u32>(8)?;
 
-                let compressed_size = dcxheader.compressed_size() as usize;
-                let decompressed_size = dcxheader.decompressed_size() as usize;
+                let compressed_size = dcxheader.compressed_size as usize;
+                let decompressed_size = dcxheader.decompressed_size as usize;
 
                 let compressed = reader.read_bytes(compressed_size)?;
 
@@ -1192,8 +1172,8 @@ impl Decompress {
                 reader.assert_bytes(b"DCA\0")?;
                 reader.assert::<u32>(8)?;
 
-                let compressed = reader.read_bytes(dcxheader.compressed_size() as usize)?;
-                let decompressed_size = dcxheader.decompressed_size() as usize;
+                let compressed = reader.read_bytes(dcxheader.compressed_size as usize)?;
+                let decompressed_size = dcxheader.decompressed_size as usize;
 
                 let mut decoder = ZlibDecoder::new(&compressed[..]);
                 let mut decompressed = Vec::with_capacity(decompressed_size);
@@ -1532,6 +1512,72 @@ impl Compress {
 
 }
 
+impl Verify {
+    const ASSERTED: [(usize, &'static[u8]);10] = [
+        // Constant Header Field (what is it?)
+        (0x08, &[0x00, 0x00, 0x00, 0x18]),
+
+        // Offset to DCP? (see 0x24)
+        (0x0C, &[0x00, 0x00, 0x00, 0x24]),
+
+        // Magic
+        (0x18, b"DCS\0"),
+
+        (0x24, b"DCP\0"),
+
+        // DCP Header Size
+        (0x2C, &[0x00, 0x00, 0x00, 0x20]),
+
+        // Padding?
+        (0x31, &[0x00, 0x00, 0x00]),
+
+        (0x34, &[0x00, 0x00, 0x00, 0x00]),
+
+        // Unknown 0x38
+
+        (0x39, &[0x00, 0x00, 0x00]),
+
+        (0x3C, &[0x00, 0x00, 0x00, 0x00]),
+
+        // Magic
+        (0x44, b"DCA\0")
+    ];
+
+    ///Verifies that compressed DCX data is valid. Returns `Ok(true)` if the data was modified.
+    pub fn raw(raw_buffer: &mut [u8]) -> bool {
+        let mut modified = false;
+
+        //check asserted values
+        for (offset, value) in Self::ASSERTED {
+            let length = value.len();
+            let current = &raw_buffer[offset..offset+length];
+
+            if current != value {
+                raw_buffer[offset..offset+length].copy_from_slice(value);
+                modified = true;
+            }
+        }
+
+        //check that compressed size is correct for decompressing
+        let compressed_size = u32::from_be_bytes(raw_buffer[0x20..0x24].try_into().unwrap());
+        let size = raw_buffer.len() - 0x4C;
+
+        if size != compressed_size as usize {
+            raw_buffer[0x20..0x24].copy_from_slice(&(size as u32).to_be_bytes())
+        }
+
+        modified
+    }
+
+    ///Verifies that a DCX file is valid. Returns `Ok(data, modified)`.
+    pub fn file(path: &Path) -> Result<(Vec<u8>, bool), FerrisoulsError> {
+        let mut file_data = Vec::new();
+        File::open(path)?.read_to_end(&mut file_data)?;
+        let modified = Self::raw(&mut file_data);
+        Ok((file_data, modified))
+    }
+}
+
 
 
 #[cfg(test)]
@@ -1585,4 +1631,18 @@ mod tests {
         */
     }
 
+    #[test]
+    fn fix_corrupted_file() {
+        use crate::formats::emevd::EMEVD;
+
+        let path = Path::new(r"tests/broken_common.emevd.dcx");
+        let (data,_) = Verify::file(path).unwrap();
+        let (data,_) = unsafe { Decompress::raw(&data).unwrap() };
+
+        let emevd = unsafe { EMEVD::from_bytes(&data).unwrap() };
+
+        //as opposed to:
+        // let emevd = unsafe { EMEVD::read(path).unwrap() };
+        //which would raise assertion and EoF errors due to corruption.
+    }
 }
