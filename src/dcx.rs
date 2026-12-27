@@ -1472,9 +1472,7 @@ impl Compress {
                 Ok(output)
             }
 
-            CompressSettings::DFLT(..) | CompressSettings::Oodle(..)
-            | CompressSettings::ZSTD(..) | CompressSettings::DCXEDGE
-             => {
+            CompressSettings::DFLT(..) | CompressSettings::Oodle(..) | CompressSettings::ZSTD(..) => {
                 let vinfo = settings.dcx_type()
                     .get_version_info()
                     .ok_or(DCXError::invalid_data("Compression type has no version information."))?;
@@ -1486,13 +1484,13 @@ impl Compress {
                 output.extend_from_slice(&compressed);
 
                 if matches!(settings, CompressSettings::Oodle(..) | CompressSettings::ZSTD(..)) {
-                    output.resize((output.len() + 0xF) & !0xF, 0);
+                    output.resize((output.len() + 0xF) & !0xF, 0); // pad by 0x10
                 }
 
                 Ok(output)
             }
 
-            _ => Err("This should never throw.".into())
+            _ => unreachable!()
         }
     }
 
@@ -1513,6 +1511,7 @@ impl Compress {
 }
 
 impl Verify {
+    ///A list of `(offset, bytes)` for a standard DCX header.
     const ASSERTED: [(usize, &'static[u8]);10] = [
         // Constant Header Field (what is it?)
         (0x08, &[0x00, 0x00, 0x00, 0x18]),
@@ -1558,11 +1557,16 @@ impl Verify {
             }
         }
 
-        //check that compressed size is correct for decompressing
+        //check that compressed size is valid for decompressing
         let compressed_size = u32::from_be_bytes(raw_buffer[0x20..0x24].try_into().unwrap());
         let size = raw_buffer.len() - 0x4C;
 
-        if size != compressed_size as usize {
+        if size < compressed_size as usize {
+            eprintln!(
+                "File's size is smaller than header's expected length. \
+                Verification will continue by assuming compressed payload to be the remainder of the file. \
+                If the data comes back malformed, there may be trailing padding or other unexpected data at the end of the file."
+            );
             raw_buffer[0x20..0x24].copy_from_slice(&(size as u32).to_be_bytes())
         }
 
@@ -1632,6 +1636,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "example"]
     fn fix_corrupted_file() {
         use crate::formats::emevd::EMEVD;
 
@@ -1639,7 +1644,9 @@ mod tests {
         let (data,_) = Verify::file(path).unwrap();
         let (data,_) = unsafe { Decompress::raw(&data).unwrap() };
 
-        let emevd = unsafe { EMEVD::from_bytes(&data).unwrap() };
+        let mut emevd = unsafe { EMEVD::from_bytes(&data).unwrap() };
+
+        emevd.linked_file_offsets = Vec::new(); // fix invalid linked files; e.g. [0]
 
         //as opposed to:
         // let emevd = unsafe { EMEVD::read(path).unwrap() };
