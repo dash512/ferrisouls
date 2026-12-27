@@ -1543,7 +1543,7 @@ impl Verify {
         (0x44, b"DCA\0")
     ];
 
-    ///Verifies that compressed DCX data is valid. Returns `Ok(true)` if the data was modified.
+    ///Verifies that compressed DCX data is valid. Returns `true` if the data was modified.
     pub fn raw(raw_buffer: &mut [u8]) -> bool {
         let mut modified = false;
 
@@ -1569,7 +1569,7 @@ impl Verify {
         modified
     }
 
-    ///Verifies that a DCX file is valid. Returns `Ok(data, modified)`.
+    ///Verifies that a DCX file is valid. Returns `(data, was modified)`.
     pub fn file(path: &Path) -> Result<(Vec<u8>, bool), FerrisoulsError> {
         let mut file_data = Vec::new();
         File::open(path)?.read_to_end(&mut file_data)?;
