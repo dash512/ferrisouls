@@ -24,21 +24,18 @@ impl Game {
 
         let mut parts = Vec::new();
         for c in path.components() {
-            match c {
-                Component::Normal(s) => parts.push(s),
-                _=>{}
-            }
+            if let Component::Normal(s) = c { parts.push(s) }
         }
 
         for g in Self::GAMES {
             if contains_sequence(
                 &parts, 
                 g.path_sequence.iter()
-                    .map(|s| OsStr::new(s))
+                    .map(OsStr::new)
                     .collect::<Vec<_>>()
                 ) 
             {
-                return Some(g.clone());
+                return Some(*g);
             }
         }
         None

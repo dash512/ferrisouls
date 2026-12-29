@@ -3,11 +3,9 @@
 //! Basic logic adapted from [SoulsFormatsNEXT](https://github.com/soulsmods/SoulsFormatsNEXT/blob/master/SoulsFormats/Utilities/Cryptography/RegulationDecryptor.cs) 
 //! and [FromFormats](https://github.com/LuminaSapphira/fromformats/blob/main/src/regulation.rs)
 
-use std::{fs::File, path::Path};
-use std::io::Read;
+use std::path::Path;
 use cipher::{block_padding::{NoPadding, Pkcs7}, BlockModeDecrypt, BlockModeEncrypt, KeyIvInit};
 
-use crate::binary::IO;
 use crate::errors::BinaryReaderError;
 use crate::games::Game;
 
@@ -29,7 +27,7 @@ pub fn decrypt(key: &[u8; 32], secret: &[u8]) -> Result<Vec<u8>, BinaryReaderErr
     let ciphertext = &secret[16..];
 
     //pad ciphertext until its len is a multiple of 16
-    let padded_len = (ciphertext.len() + 15) / 16 * 16;
+    let padded_len = ciphertext.len().div_ceil(16) * 16;
     let mut encrypted = vec![0u8; padded_len];
     encrypted[..ciphertext.len()].copy_from_slice(ciphertext);
 
@@ -41,11 +39,8 @@ pub fn decrypt(key: &[u8; 32], secret: &[u8]) -> Result<Vec<u8>, BinaryReaderErr
         .map_err(|_| "AES decryption failed".into())
 }
 
-pub fn decrypt_from(path: &Path, game: Game) -> Result<Vec<u8>, BinaryReaderError> {
-    let mut file = File::open(path)?;
-    
-    let mut data = Vec::new();
-    file.read_to_end(&mut data);
+pub fn decrypt_from(path: &Path, game: Game) -> Result<Vec<u8>, BinaryReaderError> {    
+    let data = std::fs::read(path)?;
 
     let key = game.regulation_key;
 

@@ -113,7 +113,7 @@ impl CommandCall {
             let inner_offset = data_start + args_offset;
             reader.step_in(inner_offset)?;
             for _ in 0..args_count {
-                let arg_offset = read_varint(reader, long)?;
+                let _arg_offset = read_varint(reader, long)?;
                 let arg_size = read_varint(reader, long)? as usize;
                 arguments.push(reader.get_bytes(inner_offset, arg_size)?);
             }
@@ -170,7 +170,7 @@ fn write_command_list(
 
 
 ///Represents a transition between states when certain conditions are met.
-#[derive(Debug, Clone)]
+#[derive(Debug, Default, Clone)]
 pub struct Condition {
     ///The ID of the state to enter if the condition passes, or None if subconditions are present.
     pub target_state: Option<i64>,
@@ -186,24 +186,7 @@ pub struct Condition {
     condition_offsets: Vec<i64>,
 }
 
-impl Default for Condition {
-    fn default() -> Self {
-        Self {
-            target_state: None,
-            pass_commands: Vec::new(),
-            subconditions: Vec::new(),
-            evaluator: Vec::new(),
-            state_offset: 0,
-            condition_offsets: Vec::new(),
-        }
-    }
-}
-
 impl Condition {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     pub fn with_target(target_state: i64, evaluator: Vec<u8>) -> Self {
         Self { target_state: Some(target_state), evaluator, ..Default::default() }
     }
@@ -265,7 +248,7 @@ impl Condition {
             c.target_state = if c.state_offset == -1 {
                 None
             } else {
-                Some(*state_ids.get(&c.state_offset).ok_or_else(|| BinaryReaderError::from("Condition target state not found.".to_string()))?)
+                Some(*state_ids.get(&c.state_offset).ok_or(BinaryReaderError::from("Condition target state not found.".to_string()))?)
             };
             c.state_offset = -2;
 
@@ -276,7 +259,7 @@ impl Condition {
                     conditions
                         .get(&o)
                         .cloned()
-                        .ok_or_else(|| BinaryReaderError::from(format!("Subcondition not found at offset {o}")))?,
+                        .ok_or(BinaryReaderError::from(format!("Subcondition not found at offset {o}")))?,
                 );
             }
             c.subconditions = subs.clone();
@@ -294,7 +277,7 @@ impl Condition {
             Some(id) => {
                 let off = state_offsets
                     .get(&id)
-                    .ok_or_else(|| BinaryWriterError::from(format!("Condition targets state {id}, which isn't in group {group_id}")))?;
+                    .ok_or(BinaryWriterError::from(format!("Condition targets state {id}, which isn't in group {group_id}")))?;
                 write_varint(writer, long, *off)?;
             }
             None => write_varint(writer, long, -1)?,
@@ -321,7 +304,7 @@ impl Condition {
             for sub in &self.subconditions {
                 let off = condition_offsets
                     .get(&cond_key(sub))
-                    .ok_or_else(|| BinaryWriterError::from("Subcondition has no written offset.".to_string()))?;
+                    .ok_or(BinaryWriterError::from("Subcondition has no written offset.".to_string()))?;
                 write_varint(writer, long, *off)?;
             }
         }
@@ -352,6 +335,9 @@ pub struct State {
     condition_offsets: Vec<i64>,
 }
 
+///State group and a map of state offset -> state ID.
+pub type States = (BTreeMap<i64, State>, HashMap<i64, i64>);
+
 impl State {
     pub fn new() -> Self {
         Self::default()
@@ -369,7 +355,7 @@ impl State {
         let while_count = read_varint(reader, long)? as usize;
 
         let mut condition_offsets = Vec::new();
-        let mut read_commands = |reader: &mut BinaryReader, offset: u64, count: usize| -> Result<Vec<CommandCall>, BinaryReaderError> {
+        let read_commands = |reader: &mut BinaryReader, offset: u64, count: usize| -> Result<Vec<CommandCall>, BinaryReaderError> {
             let mut list = Vec::with_capacity(count);
             if count > 0 {
                 reader.set_position(data_start+offset)?;
@@ -401,7 +387,7 @@ impl State {
                 conditions
                     .get(&o)
                     .cloned()
-                    .ok_or_else(|| BinaryReaderError::from(format!("Condition not found at offset {o}")))?,
+                    .ok_or(BinaryReaderError::from(format!("Condition not found at offset {o}")))?,
             );
         }
         Ok(())
@@ -432,7 +418,7 @@ impl State {
         for cond in &self.conditions {
             let off = condition_offsets
                 .get(&cond_key(cond))
-                .ok_or_else(|| BinaryWriterError::from("State condition has no written offset.".to_string()))?;
+                .ok_or(BinaryWriterError::from("State condition has no written offset.".to_string()))?;
             write_varint(writer, long, *off)?;
         }
         Ok(self.conditions.len())
@@ -507,7 +493,7 @@ impl ESD {
     }
 
     ///Moves a group's states out of `states`. Returns the group and a map of state offset -> state ID.
-    fn take_states(state_size: i64, offsets: &[i64], states: &mut HashMap<i64, State>) -> Result<(BTreeMap<i64, State>, HashMap<i64, i64>), BinaryReaderError> {
+    fn take_states(state_size: i64, offsets: &[i64], states: &mut HashMap<i64, State>) -> Result<States, BinaryReaderError> {
         if offsets.len() > 1 {
             let weird = offsets[0] + state_size * offsets.len() as i64;
             if states.remove(&weird).is_none() {
@@ -520,7 +506,7 @@ impl ESD {
         for &offset in offsets {
             let state = states
                 .remove(&offset)
-                .ok_or_else(|| BinaryReaderError::from(format!("State not found at offset {offset:#X}")))?;
+                .ok_or(BinaryReaderError::from(format!("State not found at offset {offset:#X}")))?;
             if group.contains_key(&state.id) {
                 return Err("Duplicate state ID.".to_string().into());
             }

@@ -1,6 +1,6 @@
 //! Unknown/unused structs within DRB files: anik, anio, anim, scdk, scdo, scdl.
 
-use crate::binary::{BinaryReader, BinaryWriter, IO};
+use crate::binary::{BinaryReader, BinaryWriter};
 use crate::binders::{Binder, BinderEntry};
 use crate::errors::{BinaryReaderError, BinaryWriterError};
 use super::DRBVersion;

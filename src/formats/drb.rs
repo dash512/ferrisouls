@@ -1,8 +1,8 @@
 //! UI configs used until DS2. For more modern games, see `sblyt.rs`. For BB/DS3, look into GFX with JPEXS Flash Decompiler.
 
-use std::{collections::{HashMap, VecDeque}, fs::File, io::Write, path::Path};
+use std::{collections::{HashMap, VecDeque}, path::Path};
 
-use crate::{binary::{BinaryReader, BinaryWriter, IO}, formats::sblyt::{Layout, Subtexture}};
+use crate::{binary::{BinaryReader, BinaryWriter}, formats::sblyt::{Layout, Subtexture}};
 use crate::dcx::{Compress, Decompress, CompressSettings, DCXType};
 use crate::errors::{BinaryReaderError, BinaryWriterError};
 use self::{
@@ -162,17 +162,19 @@ impl DRB {
     }
 
     pub fn from_bytes(data: &[u8], version: DRBVersion) -> Result<Self, BinaryReaderError> {
-        Ok(Self::from_reader(
+        Self::from_reader(
             &mut BinaryReader::new(data, true, false),
             version
-        )?)
+        )
     }
 
-    pub fn from_file(mut path: &Path, version: DRBVersion) -> Result<Self, BinaryReaderError> {
-        let mut data = std::fs::read(path)?;
-        Ok(Self::from_bytes(&data, version)?)
+    pub fn from_file(path: &Path, version: DRBVersion) -> Result<Self, BinaryReaderError> {
+        let data = std::fs::read(path)?;
+        Self::from_bytes(&data, version)
     }
 
+    /// # Safety
+    ///Could call Oodle for `DCX_KRAK` compression. Safety cannot be guaranteed for an external library.
     pub unsafe fn read(path: &Path, version: DRBVersion) -> Result<(Self, DCXType), BinaryReaderError> {
         let data = std::fs::read(path)?;
         let (bytes, dt) = unsafe { Decompress::raw(&data) }?;
@@ -380,6 +382,9 @@ impl DRB {
     }
 
     ///Similar to `to_file` but compresses the output with given `CompressSettings`.
+    /// 
+    /// # Safety
+    ///Could call Oodle for `DCX_KRAK` compression. Safety cannot be guaranteed for an external library.
     pub unsafe fn write(&mut self, path: &Path, settings: CompressSettings) -> Result<(), BinaryWriterError> {
         let compressed = unsafe { Compress::raw(&self.to_bytes()?, &settings) }?;
         crate::files::checked_write(path, &compressed)?;
@@ -424,8 +429,7 @@ impl std::fmt::Display for DRB {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "DRB[Version: {:?} | BE: {:?} | Anims: {} | Scdls: {} | Dlgs: {}, Textures: {}]", 
             self.version, self.big_endian, self.anims.len(), self.scdls.len(), self.dlgs.len(), self.textures.len()
-        );
-        Ok(())
+        )
     }
 }
 
@@ -565,7 +569,7 @@ mod tests {
     #[test]
     #[ignore = "IO"]
     fn test_drb() {
-        let (drb, dt) = unsafe { 
+        let (drb,_) = unsafe { 
             DRB::read(
                 Path::new("tests/ds1/menu.drb.dcx"),
                 DRBVersion::DSR

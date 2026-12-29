@@ -4,7 +4,7 @@ use std::fmt;
 use std::rc::Rc;
 
 use crate::errors::FerrisoulsError;
-use crate::formats::param::paramdef::{DefType, Field};
+use crate::formats::params::paramdef::{DefType, Field};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CellValue {
@@ -70,11 +70,11 @@ impl CellValue {
 
     pub fn coerce(self, def: &Field) -> Result<CellValue, FerrisoulsError> {
         fn int<T: TryFrom<i128>>(v: &CellValue, ty: &str) -> Result<T, FerrisoulsError> {
-            v.to_integer().and_then(|i| T::try_from(i).ok()).ok_or_else(|| format!("Value {v} cannot be converted to {ty}").into())
+            v.to_integer().and_then(|i| T::try_from(i).ok()).ok_or(format!("Value {v} cannot be converted to {ty}").into())
         }
         fn float(v: &CellValue, ty: &str) -> Result<f64, FerrisoulsError> {
             v.to_float()
-                .ok_or_else(|| format!("Value {v} cannot be converted to {ty}").into())
+                .ok_or(format!("Value {v} cannot be converted to {ty}").into())
         }
         fn bytes(v: CellValue) -> Result<CellValue, FerrisoulsError> {
             match v {
@@ -109,7 +109,7 @@ impl CellValue {
             }
             #[allow(unreachable_patterns)]
             other => {
-                return Err("Conversion not specified for type {other:?}".into())
+                return Err(format!("Conversion not specified for type {other:?}").into())
             }
         })
     }

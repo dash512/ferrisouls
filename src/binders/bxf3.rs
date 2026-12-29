@@ -10,7 +10,6 @@ use crate::binary::{BinaryReader, BinaryWriter};
 use crate::binders::{Binder, BinderEntry};
 use crate::dcx::{Compress, CompressSettings, DCXType, Decompress};
 use crate::errors::{BinaryReaderError, BinaryWriterError};
-use crate::oodle::OodleSettings;
 use super::{BinderFlags, EntryFlags};
 
 
@@ -187,7 +186,7 @@ impl BXF3EntryHeader {
         writer.reserve::<u32>(format!("FileDataOffset{}", index))?;
 
         if format.has_ids() {
-            writer.write_i32(self.entry_id.ok_or_else(|| format!("BXF3 entry {} requires an ID.", index))?)?;
+            writer.write_i32(self.entry_id.ok_or(format!("BXF3 entry {} requires an ID.", index))?)?;
         }
 
         if format.has_names() {
@@ -260,7 +259,7 @@ impl BXF3 {
             let (data, _) = unsafe { Decompress::raw(&stored_data) }?;
 
             let expected_size = header.uncompressed_size
-                .ok_or_else(|| "Compressed BXF3 entry has no uncompressed size")?;
+                .ok_or("Compressed BXF3 entry has no uncompressed size")?;
 
             if data.len() != expected_size as usize {
                 return Err(format!("Expected entry size of {}, got {}", expected_size, data.len()).into());
@@ -369,7 +368,7 @@ mod tests {
 
     #[test]
     fn test_bxf3() {
-        unsafe { crate::oodle::auto_oodle(); }
+        unsafe { crate::oodle::auto_oodle().unwrap(); }
 
         unsafe {
         let bxf = BXF3::read(

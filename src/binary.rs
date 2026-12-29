@@ -1,5 +1,6 @@
 //! This module contains the generic `IO` trait which is used for structs that are represented as bytes at any point.
 //! It allows read and write operations with custom logic over how the data structure is handled.
+#![allow(unused)]
 
 pub mod misc;
 pub mod read;
@@ -11,7 +12,7 @@ pub use misc::{ByteOrder, VariableUInt};
 
 use crate::dcx::{Compress, CompressSettings, DCXType, Decompress};
 use crate::errors::{BinaryReaderError, BinaryWriterError};
-use std::{fs::File, io::{Read, Write}, path::Path};
+use std::path::Path;
 
 
 pub trait IO {
@@ -22,16 +23,16 @@ pub trait IO {
 
     fn from_bytes(data: &[u8]) -> Result<Self, BinaryReaderError>
     where Self: Sized {
-        Ok(Self::from_reader(
+        Self::from_reader(
             &mut BinaryReader::new(data, true, false)
-        )?)
+        )
     }
 
     ///Builds self from an uncompressed file. If the file is DCX compressed, use `Self::read()` instead.
-    fn from_file(mut path: &Path) -> Result<Self, BinaryReaderError>
+    fn from_file(path: &Path) -> Result<Self, BinaryReaderError>
     where Self: Sized {
-        let mut data = std::fs::read(path)?;
-        Ok(Self::from_bytes(&data)?)
+        let data = std::fs::read(path)?;
+        Self::from_bytes(&data)
     }
 
     ///Similar to `from_file`, but handles the case where the source file is DCX compressed.
@@ -39,7 +40,7 @@ pub trait IO {
     ///If the data begins with DCX magic, the file is decompressed, calling `from_bytes` on the data. 
     ///If not, calls `from_bytes` directly.
     /// 
-    /// ## Safety:
+    /// # Safety
     /// 
     /// Function could call Oodle for DCX_KRAK decompression. Safety cannot be guaranteed for an external library.
     unsafe fn read(path: &Path) -> Result<(Self, DCXType), BinaryReaderError>
@@ -73,7 +74,7 @@ pub trait IO {
 
     ///Similar to `to_file` but compresses the output with given `CompressSettings`.
     /// 
-    /// ## Safety:
+    /// # Safety
     /// 
     /// Function could call Oodle for DCX_KRAK compression. Safety cannot be guaranteed for an external library.
     unsafe fn write(&mut self, path: &Path, settings: CompressSettings) -> Result<(), BinaryWriterError> {
@@ -95,23 +96,23 @@ pub trait SplitIO {
 
     fn from_bytes(bhd: &[u8], bdt: &[u8]) -> Result<Self, BinaryReaderError>
     where Self: Sized {
-        Ok(Self::from_readers(
+        Self::from_readers(
             &mut BinaryReader::new(bhd, true, false),
             &mut BinaryReader::new(bdt, true, false),
-        )?)
+        )
     }
 
-    fn from_files(mut bhd: &Path, mut bdt: &Path) -> Result<Self, BinaryReaderError>
+    fn from_files(bhd: &Path, bdt: &Path) -> Result<Self, BinaryReaderError>
     where Self: Sized {
-        let mut bhd_data = std::fs::read(bhd)?;
-        let mut bdt_data = std::fs::read(bdt)?;
-        Ok(Self::from_bytes(&bhd_data, &bdt_data)?)
+        let bhd_data = std::fs::read(bhd)?;
+        let bdt_data = std::fs::read(bdt)?;
+        Self::from_bytes(&bhd_data, &bdt_data)
     }
 
     ///Similar to `from_files`, but handles either file being DCX compressed.
     ///Returns the `DCXType` of the header and the data file respectively.
     /// 
-    /// ## Safety:
+    /// # Safety
     /// 
     /// Function could call Oodle for DCX_KRAK decompression. Safety cannot be guaranteed for an external library.
     unsafe fn read(bhd_path: &Path, bdt_path: &Path) -> Result<(Self, DCXType, DCXType), BinaryReaderError>
@@ -155,7 +156,7 @@ pub trait SplitIO {
 
     ///Similar to `to_file` but compresses the output with given `CompressSettings`.
     /// 
-    /// ## Safety:
+    /// # Safety
     /// 
     /// Function could call Oodle for DCX_KRAK compression. Safety cannot be guaranteed for an external library.
     unsafe fn write(&mut self, bhd_path: &Path, bdt_path: &Path, bhd_settings: CompressSettings, bdt_settings: CompressSettings) -> Result<(), BinaryWriterError> {

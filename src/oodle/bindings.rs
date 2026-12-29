@@ -43,7 +43,7 @@ pub mod o26 {
     pub type OodleLZ_CompressOptions_GetDefault = unsafe extern "system" fn(
             compressor: Compressor,
             level: CompressionLevel
-        ) -> *mut (O26CompressOptions);
+        ) -> *mut O26CompressOptions;
 
     #[allow(non_camel_case_types)]
     pub type OodleLZ_GetCompressedBufferSizeNeeded = unsafe extern "system" fn(
@@ -111,7 +111,7 @@ pub mod o28 {
     pub type OodleLZ_CompressOptions_GetDefault = unsafe extern "system" fn(
             compressor: Compressor,
             level: CompressionLevel
-        ) -> *mut (O28CompressOptions);
+        ) -> *mut O28CompressOptions;
         // function is unchanged but fields in CompressOptions changed between 2.6 and 2.8
 
     #[allow(non_camel_case_types)]
@@ -196,7 +196,7 @@ pub mod o29 {
     pub type OodleLZ_CompressOptions_GetDefault = unsafe extern "system" fn(
             //compressor: Compressor,
             //level: CompressionLevel
-        ) -> *mut (O29CompressOptions); // fields in CompressOptions differ from 2.6
+        ) -> *mut O29CompressOptions; // fields in CompressOptions differ from 2.6
 
     #[allow(non_camel_case_types)]
     pub type OodleLZ_GetCompressedBufferSizeNeeded = unsafe extern "system" fn(

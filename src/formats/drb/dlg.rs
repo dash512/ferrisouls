@@ -43,10 +43,10 @@ impl Dlgo {
         let name = reader.get_utf16(str_start + name_offset as u64)?;
         let shape = shapes
             .remove(&shap_offset)
-            .ok_or_else(|| format!("No shape at SHAP offset {shap_offset:#X} for \"{name}\""))?;
+            .ok_or(format!("No shape at SHAP offset {shap_offset:#X} for \"{name}\""))?;
         let control = controls
             .remove(&ctrl_offset)
-            .ok_or_else(|| format!("No control at CTRL offset {ctrl_offset:#X} for \"{name}\""))?;
+            .ok_or(format!("No control at CTRL offset {ctrl_offset:#X} for \"{name}\""))?;
 
         Ok(Self { 
             name, 
@@ -163,7 +163,7 @@ impl Dlg {
             children.push(
                 dlgos
                     .remove(&offset)
-                    .ok_or_else(|| format!("No DLGO at offset {offset:#X} for \"{}\"", base.name))?,
+                    .ok_or(format!("No DLGO at offset {offset:#X} for \"{}\"", base.name))?,
             );
         }
 

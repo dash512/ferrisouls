@@ -65,7 +65,7 @@ impl Swizzler {
         let deswizzled = Util::expand_array(deswizzled, min_data_size);
 
         let swizzled_size = Util::calc_buffer_size(layout.bits_per_texel, width, height, 0, bytes_per_block)
-            .ok_or_else(|| swizzle_err("Linear texture size overflowed."))?;
+            .ok_or(swizzle_err("Linear texture size overflowed."))?;
         let mut swizzled = vec![0u8; swizzled_size];
 
         let sx = width as usize / layout.block_width;
@@ -78,10 +78,10 @@ impl Swizzler {
 
             let tile = deswizzled
                 .get(src..src + bytes_per_block)
-                .ok_or_else(|| swizzle_err("Source offset out of range."))?;
+                .ok_or(swizzle_err("Source offset out of range."))?;
             swizzled
                 .get_mut(dst..dst + bytes_per_block)
-                .ok_or_else(|| swizzle_err("Destination offset out of range."))?
+                .ok_or(swizzle_err("Destination offset out of range."))?
                 .copy_from_slice(tile);
         }
         Ok(swizzled)
@@ -103,7 +103,7 @@ impl Swizzler {
         let linear_size = sx
             .checked_mul(sy)
             .and_then(|n| n.checked_mul(bytes_per_block))
-            .ok_or_else(|| swizzle_err("Linear texture size overflowed."))?;
+            .ok_or(swizzle_err("Linear texture size overflowed."))?;
 
         if deswizzled.len() < linear_size {
             return Err(swizzle_err("DDS texture is smaller than the expected linear texture size."));
@@ -118,7 +118,7 @@ impl Swizzler {
             .checked_mul(macro_y_count)
             .and_then(|n| n.checked_mul(64))
             .and_then(|n| n.checked_mul(bytes_per_block))
-            .ok_or_else(|| swizzle_err("Swizzled texture size overflowed."))?
+            .ok_or(swizzle_err("Swizzled texture size overflowed."))?
             .max(min_data_size);
 
         let mut swizzled = vec![0u8; out_size];
@@ -185,7 +185,7 @@ impl Swizzler {
         let out_size = pad_x 
             .checked_mul(pad_y)
             .and_then(|n| n.checked_mul(bytes_per_block))
-            .ok_or_else(|| swizzle_err("Linear texture size overflowed."))?;
+            .ok_or(swizzle_err("Linear texture size overflowed."))?;
         let mut swizzled = vec![0u8; out_size];
 
         let sx = pad_x;
@@ -214,10 +214,10 @@ impl Swizzler {
                                 let src = bytes_per_block * (src_y * blocks_x + src_x);
                                 let src_bytes = deswizzled
                                     .get(src..src + bytes_per_block)
-                                    .ok_or_else(|| swizzle_err("Source offset out of range."))?;
+                                    .ok_or(swizzle_err("Source offset out of range."))?;
                                 swizzled
                                     .get_mut(stream_pos..stream_pos + bytes_per_block)
-                                    .ok_or_else(|| swizzle_err("Destination offset out of range."))?
+                                    .ok_or(swizzle_err("Destination offset out of range."))?
                                     .copy_from_slice(src_bytes);
                             }
                             stream_pos += bytes_per_block;
@@ -240,7 +240,7 @@ impl Swizzler {
         }
 
         let out_size = Util::calc_buffer_size(layout.bits_per_texel, width, height, 0, bytes_per_block)
-            .ok_or_else(|| swizzle_err("Linear texture size overflowed."))?;
+            .ok_or(swizzle_err("Linear texture size overflowed."))?;
         let mut swizzled = vec![0u8; out_size];
 
         let w = width as usize / layout.block_width;
@@ -259,10 +259,10 @@ impl Swizzler {
                 let dst = j * bytes_per_block;
                 let src_bytes = deswizzled
                     .get(src..src + bytes_per_block)
-                    .ok_or_else(|| swizzle_err("Source offset out of range."))?;
+                    .ok_or(swizzle_err("Source offset out of range."))?;
                 swizzled
                     .get_mut(dst..dst + bytes_per_block)
-                    .ok_or_else(|| swizzle_err("Destination offset out of range."))?
+                    .ok_or(swizzle_err("Destination offset out of range."))?
                     .copy_from_slice(src_bytes);
             }
             j += 1;
@@ -284,7 +284,7 @@ impl Deswizzler {
         }
 
         let deswizzled_size = Util::calc_buffer_size(layout.bits_per_texel, width, height, 0, bytes_per_block)
-            .ok_or_else(|| deswizzle_err("Linear texture size overflowed."))?;
+            .ok_or(deswizzle_err("Linear texture size overflowed."))?;
         let mut deswizzled = vec![0u8; deswizzled_size];
 
         let sx = width as usize / layout.block_width;
@@ -297,10 +297,10 @@ impl Deswizzler {
 
             let tile = swizzled
                 .get(src..src + bytes_per_block)
-                .ok_or_else(|| deswizzle_err("Source offset out of range."))?;
+                .ok_or(deswizzle_err("Source offset out of range."))?;
             deswizzled
                 .get_mut(dst..dst + bytes_per_block)
-                .ok_or_else(|| deswizzle_err("Destination offset out of range."))?
+                .ok_or(deswizzle_err("Destination offset out of range."))?
                 .copy_from_slice(tile);
         }
         Ok(deswizzled)
@@ -322,7 +322,7 @@ impl Deswizzler {
         let linear_size = sx
             .checked_mul(sy)
             .and_then(|n| n.checked_mul(bytes_per_block))
-            .ok_or_else(|| deswizzle_err("Linear texture size overflowed."))?;
+            .ok_or(deswizzle_err("Linear texture size overflowed."))?;
         let mut deswizzled = vec![0u8; linear_size];
 
         let macro_x_count = sx.div_ceil(8);
@@ -392,7 +392,7 @@ impl Deswizzler {
         let out_size = blocks_x
             .checked_mul(blocks_y)
             .and_then(|n| n.checked_mul(bytes_per_block))
-            .ok_or_else(|| deswizzle_err("Linear texture size overflowed."))?;
+            .ok_or(deswizzle_err("Linear texture size overflowed."))?;
         let mut deswizzled = vec![0u8; out_size];
 
         let sx = pad_x;
@@ -414,7 +414,7 @@ impl Deswizzler {
                         for i5 in 0..per_unit {
                             let src_bytes = swizzled
                                 .get(stream_pos..stream_pos + bytes_per_block)
-                                .ok_or_else(|| deswizzle_err("Source offset out of range."))?;
+                                .ok_or(deswizzle_err("Source offset out of range."))?;
                             stream_pos += bytes_per_block;
                             
                             let row = (i1 * gob_height + i3) * 8 + gob_entry / 4;
@@ -423,7 +423,7 @@ impl Deswizzler {
                                 let dst = bytes_per_block * (row * blocks_x + col);
                                 deswizzled
                                     .get_mut(dst..dst + bytes_per_block)
-                                    .ok_or_else(|| deswizzle_err("Destination offset out of range."))?
+                                    .ok_or(deswizzle_err("Destination offset out of range."))?
                                     .copy_from_slice(src_bytes);
                             }
                         }
@@ -445,7 +445,7 @@ impl Deswizzler {
         }
 
         let out_size = Util::calc_buffer_size(layout.bits_per_texel, width, height, 0, bytes_per_block)
-            .ok_or_else(|| deswizzle_err("Linear texture size overflowed."))?;
+            .ok_or(deswizzle_err("Linear texture size overflowed."))?;
         let mut deswizzled = vec![0u8; out_size];
 
         let w = width as usize / layout.block_width;
@@ -464,10 +464,10 @@ impl Deswizzler {
                 let dst = (v * w + u) * bytes_per_block;
                 let src_bytes = swizzled
                     .get(src..src + bytes_per_block)
-                    .ok_or_else(|| deswizzle_err("Source offset out of range."))?;
+                    .ok_or(deswizzle_err("Source offset out of range."))?;
                 deswizzled
                     .get_mut(dst..dst + bytes_per_block)
-                    .ok_or_else(|| deswizzle_err("Destination offset out of range."))?
+                    .ok_or(deswizzle_err("Destination offset out of range."))?
                     .copy_from_slice(src_bytes);
             }
             j += 1;

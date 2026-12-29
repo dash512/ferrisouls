@@ -38,7 +38,7 @@ impl IO for EMELD {
 
         reader.assert::<i16>(0x65)?;
         reader.assert::<i16>(0xCC)?;
-        let file_size = reader.read_u32()?;
+        let _file_size = reader.read_u32()?;
 
         let version = match 
         (big_endian, bit_64) {

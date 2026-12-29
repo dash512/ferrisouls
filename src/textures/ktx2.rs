@@ -98,9 +98,9 @@ impl Default for KTX2 {
 
 /// Pads with zeroes until the position, relative to `start`, is a multiple of `align`.
 fn pad_to(writer: &mut BinaryWriter, start: u64, align: u64) {
-    let rem = (writer.position() as u64 - start) % align;
+    let rem = (writer.position() - start) % align;
     if rem != 0 {
-        writer.write_pattern(0u8, (align - rem) as usize);
+        writer.write_pattern(0u8, (align - rem) as usize).unwrap();
     }
 }
 
@@ -130,8 +130,8 @@ impl IO for KTX2 {
         }
 
         let dfd_byte_offset = reader.read_i32()?;
-        reader.skip(12); // dfdByteLength, kvdByteOffset, kvdByteLength
-        reader.skip(16); // sgdByteOffset, sgdByteLength
+        reader.skip(12)?; // dfdByteLength, kvdByteOffset, kvdByteLength
+        reader.skip(16)?; // sgdByteOffset, sgdByteLength
 
         // Reading is bounds checked, so a bogus level count fails here rather than allocating.
         let entry_count = ktx.level_count.max(1);
@@ -151,7 +151,7 @@ impl IO for KTX2 {
         reader.read_u32()?; // vendorId | descriptorType
         let version_and_block_size = reader.read_u32()?;
         if version_and_block_size & 0xFFFF != u32::from(KHR_DF_VERSION) {
-            return Err(format!("Unexpected DFD version {}.", version_and_block_size & 0xFFFF))?;
+            return Err(format!("Unexpected DFD version {}.", version_and_block_size & 0xFFFF).into());
         }
         ktx.color_model = reader.read_u8()?;
         ktx.color_primaries = reader.read_u8()?;
@@ -165,19 +165,18 @@ impl IO for KTX2 {
         let file_len = reader.length() as i64;
         let layers = ktx.layer_count.max(1) as usize;
         if layers as i64 > file_len {
-            return Err(format!("KTX2 layer count {} is larger than the file.", ktx.layer_count))?;
+            return Err(format!("KTX2 layer count {} is larger than the file.", ktx.layer_count).into());
         }
         ktx.layers = vec![Vec::new(); layers];
 
-        for m in 0..ktx.level_count as usize {
-            let (offset, length) = level_index[m];
-            if offset < 0 || length < 0 || offset.saturating_add(length) > file_len {
-                return Err(format!("KTX2 level {m} data is out of bounds."))?;
+        for (m, (offset, length)) in level_index.iter().enumerate().take(ktx.level_count as usize) {
+            if *offset < 0 || *length < 0 || offset.saturating_add(*length) > file_len {
+                return Err(format!("KTX2 level {m} data is out of bounds.").into());
             }
 
             // Each mip level is an independent compressed stream covering all layers/faces of that level
-            reader.set_position(offset as u64)?;
-            let raw = reader.read_bytes(length as usize)?;
+            reader.set_position(*offset as u64)?;
+            let raw = reader.read_bytes(*length as usize)?;
             let level_data = match ktx.supercompression_scheme {
                 SupercompressionScheme::None => raw,
                 SupercompressionScheme::Zstd => zstd::stream::decode_all(raw.as_slice())
@@ -203,7 +202,7 @@ impl IO for KTX2 {
 
     fn to_writer(&mut self, writer: &mut BinaryWriter) -> Result<(), BinaryWriterError> {
         writer.big_endian = false;
-        let start = writer.position() as u64;
+        let start = writer.position();
 
         // Trim to the shortest mip chain so all layers stay consistent
         let levels = self.layers.iter().map(Vec::len).min().unwrap_or(0);
@@ -258,21 +257,21 @@ impl IO for KTX2 {
         }
 
         writer.write_bytes(&KTX_MAGIC)?;
-        writer.write_i32(self.vk_format as i32);
-        writer.write_i32(self.type_size as i32);
-        writer.write_i32(self.pixel_width as i32);
-        writer.write_i32(self.pixel_height as i32);
-        writer.write_i32(self.pixel_depth as i32);
-        writer.write_i32(self.layer_count as i32);
-        writer.write_i32(self.face_count as i32);
-        writer.write_i32(self.level_count as i32);
-        writer.write_i32(self.supercompression_scheme as i32);
-        writer.write_i32(dfd_offset as i32);
-        writer.write_i32(dfd.len() as i32);
-        writer.write_i32(kvd_offset as i32);
-        writer.write_i32(kvd.len() as i32);
-        writer.write_i64(0); // sgdByteOffset
-        writer.write_i64(0); // sgdByteLength
+        writer.write_i32(self.vk_format as i32)?;
+        writer.write_i32(self.type_size as i32)?;
+        writer.write_i32(self.pixel_width as i32)?;
+        writer.write_i32(self.pixel_height as i32)?;
+        writer.write_i32(self.pixel_depth as i32)?;
+        writer.write_i32(self.layer_count as i32)?;
+        writer.write_i32(self.face_count as i32)?;
+        writer.write_i32(self.level_count as i32)?;
+        writer.write_i32(self.supercompression_scheme as i32)?;
+        writer.write_i32(dfd_offset as i32)?;
+        writer.write_i32(dfd.len() as i32)?;
+        writer.write_i32(kvd_offset as i32)?;
+        writer.write_i32(kvd.len() as i32)?;
+        writer.write_i64(0)?; // sgdByteOffset
+        writer.write_i64(0)?; // sgdByteLength
 
         // Mip levels are stored smallest first (base level last)
         let mut level_offsets = vec![0u64; levels];
@@ -283,9 +282,9 @@ impl IO for KTX2 {
             level_offset = level_offset.next_multiple_of(level_alignment);
         }
         for m in 0..levels {
-            writer.write_i64(level_offsets[m] as i64);
-            writer.write_i64(level_blobs[m].len() as i64);
-            writer.write_i64(uncompressed_lengths[m]); // uncompressedByteLength
+            writer.write_i64(level_offsets[m] as i64)?;
+            writer.write_i64(level_blobs[m].len() as i64)?;
+            writer.write_i64(uncompressed_lengths[m])?; // uncompressedByteLength
         }
 
         writer.write_bytes(&dfd)?;
@@ -334,7 +333,7 @@ impl KTX2 {
         // We need to remap to KTX2's internal pixelformat
         let vk_format = dxgi
             .to_vulkan()
-            .ok_or_else(|| format!("{} isn't a supported ASTC format.", dxgi.name()))?;
+            .ok_or(format!("{} isn't a supported ASTC format.", dxgi.name()))?;
         let srgb = dxgi.is_astc_srgb();
         let (block_width, block_height) = dxgi.info().block_dimensions();
 

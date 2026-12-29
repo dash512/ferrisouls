@@ -41,8 +41,8 @@ pub fn steam_library_paths() -> Vec<PathBuf> {
     if let Some(root) = vdf.value.get_obj() {
         for values in root.values() {
             for value in values {
-                if let Value::Obj(lib) = value {
-                    if let Some(p) = lib
+                if let Value::Obj(lib) = value
+                    && let Some(p) = lib
                         .get("path")
                         .and_then(|v| v.first())
                         .and_then(|v| v.get_str())
@@ -52,7 +52,6 @@ pub fn steam_library_paths() -> Vec<PathBuf> {
                             paths.push(p);
                         }
                     }
-                }
             }
         }
     }

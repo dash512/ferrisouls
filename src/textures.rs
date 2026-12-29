@@ -1,9 +1,7 @@
 //! This module contains some submodules for handling anything to do with textures,
 //! as well as some example functions for their uses in 'the field'.
 
-use std::{io::Write, path::Path};
-
-use crate::errors::FerrisoulsError;
+use std::path::Path;
 
 
 pub mod dxgi;
@@ -30,14 +28,13 @@ pub mod ktx2;
 /// 
 ///Item icons are generally aligned to 4x4 so if you're dumping specifically for those (as you're likely to), they should look fine.
 /// 
-/// ## Safety:
+/// # Safety
 /// 
 ///This function loads BND4s, which are likely in KRAK format and thus need oo2core loaded. Safety cannot be guaranteed for 
 /// an external library.
 pub unsafe fn dump_icons_dds(tpf_path: &Path, sblyt_path: &Path, output_dir: &Path) -> Result<(), crate::errors::FerrisoulsError> {
     use crate::{binary::IO, binders::Binder};
     use crate::formats::{tpf::TPF, sblyt::{Layout, LayoutBinder}};
-    use crate::textures::dds::DDS;
 
     //try to automatically find and load oo2core
     unsafe { crate::oodle::auto_oodle().unwrap(); }
@@ -65,7 +62,7 @@ pub unsafe fn dump_icons_dds(tpf_path: &Path, sblyt_path: &Path, output_dir: &Pa
                 dds.to_file(&output_dir.join(format!("{}.dds", tex.name)))?
             },
 
-            Some(mut layout) => {
+            Some(layout) => {
                 //layout was found, create a new folder with the same name as the atlas
                 let texture_dir = output_dir.join(&tex.name);
                 std::fs::create_dir_all(&texture_dir)?;
@@ -96,14 +93,13 @@ pub unsafe fn dump_icons_dds(tpf_path: &Path, sblyt_path: &Path, output_dir: &Pa
 
 ///Exports all Atlases in a given TPF to the output directory as `.dds` files.
 /// 
-/// ## Safety:
+/// # Safety
 /// 
 ///This function loads BND4s, which are likely in KRAK format and thus need oo2core loaded. Safety cannot be guaranteed for 
 /// an external library.
 pub unsafe fn dump_atlases(tpf_path: &Path, output_dir: &Path) -> Result<(), crate::errors::FerrisoulsError> {
     use crate::{binary::IO, binders::Binder};
     use crate::formats::tpf::TPF;
-    use crate::textures::image::ImageFormat;
 
     unsafe { crate::oodle::auto_oodle().unwrap(); }
 
@@ -131,8 +127,8 @@ mod tests {
     fn test_dumper() {
         unsafe {
             dump_atlases(
-                &Path::new("tests/common.tpf.dcx"),
-                &Path::new(r"C:\Users\lstr\Downloads\Textures")
+                Path::new("tests/common.tpf.dcx"),
+                Path::new(r"C:\Users\lstr\Downloads\Textures")
             ).unwrap()
         }
     }
@@ -142,9 +138,9 @@ mod tests {
     fn test_icon_dumper() {
         unsafe {
             dump_icons_dds(
-                &Path::new("tests/01_common.tpf.dcx"),
-                &Path::new("tests/01_common.sblytbnd.dcx"),
-                &Path::new(r"C:\Users\lstr\Downloads\Textures")
+                Path::new("tests/01_common.tpf.dcx"),
+                Path::new("tests/01_common.sblytbnd.dcx"),
+                Path::new(r"C:\Users\lstr\Downloads\Textures")
             ).unwrap()
         }
     }

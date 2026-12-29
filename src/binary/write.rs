@@ -181,7 +181,7 @@ impl BinaryWriter {
     fn end_after(&self, count: usize) -> Result<usize> {
         self.position
             .checked_add(count)
-            .ok_or_else(|| invalid("Writer position overflow!"))
+            .ok_or(invalid("Writer position overflow!"))
     }
 
     pub fn skip(&mut self, count: u64) -> Result<()> {
@@ -261,7 +261,7 @@ impl BinaryWriter {
         let position = self
             .steps
             .pop()
-            .ok_or_else(|| invalid("Writer is already stepped all the way out."))?;
+            .ok_or(invalid("Writer is already stepped all the way out."))?;
 
         self.set_position(position as u64)
     }
@@ -670,13 +670,13 @@ impl BinaryWriter {
     }
 
     /// Fills a reservation and consumes it. `T` must match the size it was reserved with.
-    pub fn fill<T: Writable>(&mut self, name: impl AsRef<str>, value: T) -> Result<()> where T: Debug {
+    pub fn fill<T: Writable + Debug>(&mut self, name: impl AsRef<str>, value: T) -> Result<()> {
         let name = name.as_ref();
 
         let res = *self
             .reservations
             .get(name)
-            .ok_or_else(|| format!("Reservation doesn't exist! Name: {}, Value: {:?}", name, value))?;
+            .ok_or(format!("Reservation doesn't exist! Name: {}, Value: {:?}", name, value))?;
 
         if T::SIZE != res.length {
             return Err(invalid(format!(

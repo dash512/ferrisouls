@@ -8,7 +8,7 @@ pub enum CheckCRC {
 }
 
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(i32)]
 pub enum CompressionLevel {
     Null = 0,
@@ -75,7 +75,7 @@ pub enum Verbosity {
 }
 
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(i32)]
 /// Old codes are deprecated in Oodle 2.9
 pub enum Compressor {

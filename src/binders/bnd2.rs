@@ -3,7 +3,7 @@
 //! MWC, Another Century's Episode 2, Armored Core: FF, AC: 9B, AC: LR. typically psp/ps2 games 
 
 use crate::{binary::{BinaryReader, BinaryWriter, IO}, binders::{Binder, BinderEntry}, errors::{BinaryReaderError, BinaryWriterError, FerrisoulsError}};
-use bitflags::{bitflags, parser::to_writer};
+use bitflags::bitflags;
 
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -295,7 +295,7 @@ impl BND2 {
     fn read_header(reader: &mut BinaryReader) -> Result<(Self, Vec<BND2EntryHeader>), BinaryReaderError> {
         reader.big_endian = false;
 
-        let magic = reader.assert_bytes(b"BND\0")?;
+        reader.assert_bytes(b"BND\0")?;
 
         let header_info_flags = BND2HeaderFlags::from_bits_retain(reader.read_u8()?);
         let entry_flags = BND2EntryFlags::from_bits_retain(reader.read_u8()?);
@@ -316,9 +316,8 @@ impl BND2 {
 
         let path_mode = BND2FilePathMode::try_from(reader.read_u8()?)?;
 
-        let unk1b = reader.read_u8()?;
-        let unk1c = reader.read_u32()?;
-        let unk1c = reader.assert::<u8>(0)?;
+        let unk1b = reader.matches(|r|r.read_u8(), &[0,1])?;
+        reader.assert::<u32>(0)?;//unk1c
      
         if !entry_flags.contains(BND2EntryFlags::NAME_OFFSET) {
             reader.assert::<u32>(0)?; //strange unkown field when !NAME_OFFSET
@@ -365,10 +364,10 @@ impl BND2 {
 
     fn write_file_names(&self, writer: &mut BinaryWriter) -> Result<(), BinaryWriterError> {
         if self.path_mode == BND2FilePathMode::BaseDirectory {
-            writer.fill::<i32>("baseDirOffset".to_string(), writer.position() as i32)?;
+            writer.fill::<i32>("baseDirOffset", writer.position() as i32)?;
             writer.write_shift_jis(&self.base_directory, true)?;
         } else {
-            writer.fill::<i32>("baseDirOffset".to_string(), 0)?;
+            writer.fill::<i32>("baseDirOffset", 0)?;
         }
 
         if self.path_mode == BND2FilePathMode::Nameless {
@@ -446,7 +445,7 @@ impl IO for BND2 {
         if self.entry_flags.contains(BND2EntryFlags::NAME_OFFSET) {
             self.write_file_names(writer)?;
         } else {
-            writer.fill::<i32>("baseDirOffset".to_string(), 0)?;
+            writer.fill::<i32>("baseDirOffset", 0)?;
         }
 
         //write file data
@@ -454,7 +453,7 @@ impl IO for BND2 {
             entry.to_writer(writer, self.alignment_size, index)?;
         }
 
-        writer.fill::<i32>("fileSize".to_string(), writer.position() as i32)?;
+        writer.fill::<i32>("fileSize", writer.position() as i32)?;
 
         Ok(())
     }

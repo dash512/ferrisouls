@@ -136,7 +136,7 @@ pub mod instruction {
             let layer_offset = match self.layer {
                 Some(layer) => *layer_offsets
                     .get(&layer)
-                    .ok_or_else(|| format!("Layer {layer} not found in layer offsets"))?,
+                    .ok_or(format!("Layer {layer} not found in layer offsets"))?,
                 None => -1,
             };
 
@@ -149,7 +149,7 @@ pub mod instruction {
 
         pub fn pack_args(&mut self, args: &[Arg], big_endian: bool) {
             let pad_to = |buf: &mut Vec<u8>, align: usize| {
-                while buf.len() % align != 0 {
+                while !buf.len().is_multiple_of(align) {
                     buf.push(0);
                 }
             };
@@ -190,13 +190,14 @@ pub mod instruction {
 
             macro_rules! take {
                 ($ty:ty, $align:expr) => {{
+                    #[allow(clippy::modulo_one)]
                     while pos % $align != 0 {
                         pos += 1;
                     }
                     const N: usize = std::mem::size_of::<$ty>();
                     let bytes: [u8; N] = data
                         .get(pos..pos + N)
-                        .ok_or_else(|| format!("Arg data too short: need {} bytes at offset {}, have {}", N, pos, data.len()))?
+                        .ok_or(format!("Arg data too short: need {} bytes at offset {}, have {}", N, pos, data.len()))?
                         .try_into()
                         .unwrap();
                     pos += N;
@@ -381,7 +382,7 @@ impl Event {
             reader.step_in(offsets.instructions + instructions_offset)?;
             for _ in 0..instruction_count {
                 instructions.push(
-                    Instruction::from_reader(reader, version, offsets.clone())?
+                    Instruction::from_reader(reader, version, offsets)?
                 );
             }
             reader.step_out()?;
@@ -440,7 +441,7 @@ impl Event {
 
         for i in 0..instruction_count {
             match self.instructions.get_mut(i) {
-                Some(mut inst) => { inst.to_writer(writer, version, event_index, i)?; },
+                Some(inst) => { inst.to_writer(writer, version, event_index, i)?; },
                 None => unreachable!()
             }
         }
@@ -464,7 +465,7 @@ impl Event {
 
         for i in 0..param_count {
             match self.parameters.get_mut(i) {
-                Some(mut param) => { param.to_writer(writer)?; },
+                Some(param) => { param.to_writer(writer)?; },
                 None => unreachable!()
             }
         }
@@ -502,8 +503,8 @@ impl EMEVD {
 
     pub fn import_emeld(&mut self, eld: EMELD, overwrite: bool) {
         for evt in self.iter_mut() {
-            if ( overwrite || evt.name.is_none() ) {
-                evt.name = eld.find(evt.id).and_then(|f| Some(f.name.clone()));
+            if overwrite || evt.name.is_none() {
+                evt.name = eld.find(evt.id).map(|f| f.name.clone());
             }
         }
     }
@@ -584,8 +585,8 @@ impl IO for EMEVD {
 
         reader.set_position(offsets.linked_files)?;
         let linked_file_offsets = reader.multi(
-            |r| r.read_varint().and_then(|i| Ok(i as u64)), 
-            linked_file_count
+            |r| r.read_varint().map(|i| i as u64),
+            linked_file_count as usize
         )?;
 
         reader.set_position(offsets.strings)?;
@@ -728,7 +729,7 @@ impl IO for EMEVD {
             writer.write_varint(*o as i64)?;
         }
 
-        offsets.strings = writer.position();
+        //offsets.strings = writer.position();
         writer.fill_varint("StringsOffset", writer.position() as i64)?;
         writer.write_bytes(&self.string_data)?;
 

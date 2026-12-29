@@ -1,12 +1,8 @@
 //! Module containing traits and shared stuff for Binder types.
 
-use std::{cmp::Ordering, path::Path};
-
 use bitflags::bitflags;
 use regex::Regex;
-use crate::binary::{BinaryReader, BinaryWriter, IO};
-use crate::dcx::{self, DCXType};
-use crate::errors::{FerrisoulsError, BinaryReaderError, BinaryWriterError};
+use crate::errors::FerrisoulsError;
 
 pub mod bnd;
 pub mod bnd2;
@@ -170,11 +166,6 @@ impl Default for BinderFlags {
 
 
 impl EntryFlags {
-    
-    fn reverse_bits(byte: u8) -> u8 {
-        byte.reverse_bits()
-    }
-
     pub fn from_byte(raw: u8, bit_big_endian: bool) -> Self {
         let value = if bit_big_endian {
             raw
@@ -403,7 +394,7 @@ pub trait Binder {
     {
         self.filter_mut(|e| predicate(e))
             .iter_mut()
-            .for_each(|mut e| f(*e))
+            .for_each(|e| f(*e))
     }
 
     ///Find all entries in self whose `identity()` matches a given Regex `pattern`, applying `f` to each.
@@ -461,7 +452,7 @@ pub trait BinderEntry {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
-    use crate::{dcx::Decompress, binders::bnd4::BND4, oodle::init_oodle};
+    use crate::{binary::IO, binders::bnd4::BND4, dcx::Decompress, oodle::init_oodle};
     use super::*;
 
     #[test]
@@ -476,7 +467,7 @@ mod tests {
 
     #[test]
     fn test_real_flags() {
-        unsafe { init_oodle(Path::new("tests/oo2core_6_win64.dll")) };
+        unsafe { init_oodle(Path::new("tests/oo2core_6_win64.dll")).unwrap() };
         let data = std::fs::read("tests/01_common.sblytbnd.dcx").unwrap();
         let (bytes, _) = unsafe { Decompress::raw(&data) }.unwrap();
         println!("original: unicode={:02X} flags={:02X} extended={:02X}", bytes[0x30], bytes[0x31], bytes[0x32]);

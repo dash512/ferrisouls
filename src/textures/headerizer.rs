@@ -46,8 +46,8 @@ pub fn headerize(texture: &TPFTexture) -> Result<(Vec<u8>, String), FerrisoulsEr
 
     let format = texture.format;
     let ty = texture.texture_type;
-    let width = i32::from(header.width);
-    let height = i32::from(header.height);
+    let width = header.width;
+    let height = header.height;
 
     if width <= 0 || height <= 0 {
         return Err(format!("Cannot headerize texture with dimensions {width}x{height}.").into());
@@ -59,7 +59,7 @@ pub fn headerize(texture: &TPFTexture) -> Result<(Vec<u8>, String), FerrisoulsEr
     }
 
     let depth: i32 = if header.texture_count > 0 {
-        i32::from(header.texture_count)
+        header.texture_count
     } else {
         match ty {
             TextureType::Cubemap => 6,
@@ -240,6 +240,7 @@ pub struct Read;
 pub struct Write;
 
 impl Read {
+    #[allow(clippy::too_many_arguments)]
     pub fn auto(platform: TPFPlatform, bytes: &[u8], width: i32, height: i32, depth: i32, mip_count: i32, dxgi: DxgiFormat, ty: TextureType, format: u8) -> Result<Vec<Image>, BinaryReaderError> {
         let mut reader = BinaryReader::new(bytes, false, false);
         match platform {
@@ -299,7 +300,7 @@ impl Read {
 
         for _ in 0..depth {
             let mut image = Image::new();
-            reader.align(0x80);
+            reader.align(0x80)?;
             for level in 0..mip_count {
                 let (w, h) = padded_mip_size(final_width, final_height, level, &layout);
                 let len = padded_mip_len(&layout, w, h);
@@ -367,7 +368,10 @@ impl Read {
             let visible_size = linear_size(layout.bits_per_texel, mip_width, mip_height);
             let expected_size = to_usize(block_aligned_size(&layout, mip_width, mip_height))?;
 
-            for slice in 0..depth as usize {
+            for (slice, img) in images.iter_mut()
+                .enumerate()
+                .take(depth as usize) 
+            {
                 let end = buffer_used
                     .checked_add(buffer_length)
                     .ok_or("PS4 buffer offset overflow")?;
@@ -408,7 +412,7 @@ impl Read {
                     mip_data.truncate(expected_size);
                 }
 
-                images[slice].sub_images.push(mip_data);
+                img.sub_images.push(mip_data);
             }
 
             get_next_mip_dimensions(min_dimension, &mut mip_width, &mut mip_height);
@@ -441,12 +445,15 @@ impl Read {
         let bytes_per_block = layout.bytes_per_block as u64;
         let min_dimension = layout.block_width.max(layout.block_height) as i32;
 
-        let mut image_list: Vec<Image> = (0..depth).map(|_| Image::new()).collect();
+        let mut images: Vec<Image> = (0..depth).map(|_| Image::new()).collect();
 
         let slice_buffer_length = reader.length() / depth as u64;
         let calculated_buffer_length = linear_size(layout.bits_per_texel, final_width, final_height);
 
-        for slice in 0..depth as usize {
+        for (slice, img) in images.iter_mut()
+            .enumerate()
+            .take(depth as usize) 
+        {
             let mut mip_width = final_width;
             let mut mip_height = final_height;
             let mut buffer_length = slice_buffer_length;
@@ -513,12 +520,12 @@ impl Read {
                     }
                 }
 
-                image_list[slice].sub_images.push(mip_full);
+                img.sub_images.push(mip_full);
                 get_next_mip_dimensions(min_dimension, &mut mip_width, &mut mip_height);
             }
         }
 
-        Ok(image_list)
+        Ok(images)
     }
 
 }
@@ -547,7 +554,7 @@ impl Write {
                     continue;
                 };
 
-                writer.pad_align(0x80);
+                writer.pad_align(0x80)?;
 
                 let swizzled;
                 let buffer: &[u8] = if swizzle {
@@ -561,7 +568,7 @@ impl Write {
 
                 // Pad out mipmap buffers as needed
                 if (buffer.len() as u64) < buffer_length_min {
-                    writer.write_pattern(0u8, (buffer_length_min - buffer.len() as u64) as usize);
+                    writer.write_pattern(0u8, (buffer_length_min - buffer.len() as u64) as usize)?;
                 }
             }
 
@@ -598,7 +605,7 @@ impl Write {
 
                 // Pad out mipmap buffers as needed
                 if (buffer.len() as u64) < buffer_length_min {
-                    writer.write_pattern(0u8, (buffer_length_min - buffer.len() as u64) as usize);
+                    writer.write_pattern(0u8, (buffer_length_min - buffer.len() as u64) as usize)?;
                 }
             }
 
@@ -623,7 +630,10 @@ impl Read {
         let slice_length = total_len / depth as u64;
         let mut images: Vec<Image> = (0..depth).map(|_| Image::new()).collect();
 
-        for slice in 0..depth as usize {
+        for (slice, img) in images.iter_mut()
+            .enumerate()
+            .take(depth as usize) 
+        {
             let mut mip_offset = slice_length * slice as u64;
             let mut mip_width = final_width;
             let mut mip_height = final_height;
@@ -658,7 +668,7 @@ impl Read {
                 )?;
 
                 let level = SwitchUtil::extract_tile_blocks(&layout, &deswizzled, deswizzle_width, mip_width, mip_height)?;
-                images[slice].sub_images.push(level);
+                img.sub_images.push(level);
 
                 get_next_mip_dimensions(min_dimension, &mut mip_width, &mut mip_height);
             }
@@ -709,7 +719,7 @@ impl Write {
 
                 // Pad out mipmap buffers as needed
                 if (buffer.len() as u64) < buffer_length_min {
-                    writer.write_pattern(0u8, (buffer_length_min - buffer.len() as u64) as usize);
+                    writer.write_pattern(0u8, (buffer_length_min - buffer.len() as u64) as usize)?;
                 }
 
                 get_next_mip_dimensions(min_dimension, &mut width, &mut height);
@@ -781,6 +791,7 @@ fn padded_mip_len(layout: &FormatLayout, width: i32, height: i32) -> u64 {
     linear_size(layout.bits_per_texel, width, height).max(layout.bytes_per_block as u64)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn rebuild_pixel_data(bytes: &[u8], dxgi: DxgiFormat, width: i32, height: i32, depth: i32, mip_count: i32, ty: TextureType, platform: TPFPlatform, format: u8) -> Result<Vec<Image>, BinaryReaderError> {
     Read::auto(platform, bytes, width, height, depth, mip_count, dxgi, ty, format)
 }

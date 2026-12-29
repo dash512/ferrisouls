@@ -1,8 +1,7 @@
 //! This module handles anything to do with DCX compressed files. Includes type detection and de/compression functions.
 
-use std::error::Error;
-use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::{fmt, fs};
+use std::io::{Read, Write};
+use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::path::Path;
 use std::fs::{File};
@@ -13,7 +12,7 @@ use flate2::write::{DeflateEncoder, ZlibEncoder};
 use flate2::Compression as ZCompression;
 
 use crate::errors::{BinaryReaderError, DCXError, FerrisoulsError};
-use crate::oodle::{self, Oodle, Oodle26, Oodle28, Oodle29, OodleType, OodleSettings};
+use crate::oodle::{self, OodleSettings};
 use crate::binary::{BinaryReader, BinaryWriter, IO};
 
 pub use header_structs::*;
@@ -23,54 +22,19 @@ pub mod header_structs {
     use crate::errors::BinaryWriterError;
     use super::*;
      
-     ///Info struct containing the variable fields in a DCX file's header
+    ///Info struct containing the variable fields in a DCX file's header.
+    #[derive(Clone, Copy, PartialEq, Eq)]
     pub struct DCXVersionInfo {
+        pub version1: u32, // [0x10000, 0x11000]
+        pub version2: u32, // [0x24, 0x44]
+        pub version3: u32, //  [0x2C, 0x4C, `0x50 + chunk_count * 0x10` (DCX_EDGE)]
+        
+        pub version5: u32, // [0, 0x10000]
+        pub version6: u32, // [0, 0xF000000]
+        pub version7: u32, // [0x10100, 0x101000]
+
         pub compression_type: [u8; 4],
-        pub version1: u32,
-        pub version2: u32,
-        pub version3: Option<u32>, // not constant for `DCX_EDGE`
-        pub compression_level: Option<u8>, // not constant for `DCX_ZSTD`
-        pub version5: u32,
-        pub version6: u32,
-        pub version7: u32,
-    }
-    
-    impl PartialEq for DCXVersionInfo {
-        fn eq(&self, other: &Self) -> bool {
-            if self.compression_type != other.compression_type {
-                return false;
-            }
-            if self.version1 != other.version1 {
-                return false;
-            }
-            if self.version2 != other.version2 {
-                return false;
-            }
-
-            if let (Some(a), Some(b)) = (self.version3, other.version3) {
-                if a != b {
-                    return false;
-                }
-            }
-
-            if let (Some(a), Some(b)) = (self.compression_level, other.compression_level) {
-                if a != b {
-                    return false;
-                }
-            }
-
-            if self.version5 != other.version5 {
-                return false;
-            }
-            if self.version6 != other.version6 {
-                return false;
-            }
-            if self.version7 != other.version7 {
-                return false;
-            }
-
-            true
-        }
+        pub compression_level: Option<u8> // not constant for `DCX_ZSTD`
     }
     
     impl Hash for DCXVersionInfo {
@@ -88,10 +52,7 @@ pub mod header_structs {
             debug.field("version1", &format_args!("{:#x}", self.version1));
             debug.field("version2", &format_args!("{:#x}", self.version2));
 
-            match self.version3 {
-                Some(v) => debug.field("version3", &format_args!("Some({:#x})", v)),
-                None => debug.field("version3", &None::<i32>),
-            };
+            debug.field("version3", &format_args!("Some({:#x})", self.version3));
 
             match self.compression_level {
                 Some(v) => debug.field("compression_level", &format_args!("Some({:#x})", v)),
@@ -109,10 +70,6 @@ pub mod header_structs {
 
     ///Early, abbreviated compression version (Demon's Souls only).
     pub struct DCPHeader {
-        dcp: [u8; 4], // asserted b"DCP"
-        dflt: [u8; 4], // asserted b"DFLT"
-        unks: [u32; 6], // asserted [0x20, 0x9000000, 0, 0, 0, 0x10100]
-        dcs: [u8; 4], // asserted b"DCS"
         pub decompressed_size: u32,
         pub compressed_size: u32,
     }
@@ -120,10 +77,6 @@ pub mod header_structs {
     impl DCPHeader {
         pub fn new(decompressed: u32, compressed: u32) -> Self {
             Self {
-                dcp: *b"DCP\0",
-                dflt: *b"DFLT",
-                unks: [0x20, 0x9000000, 0, 0, 0, 0x10100],
-                dcs: *b"DCS\0",
                 decompressed_size: decompressed,
                 compressed_size: compressed,
             }
@@ -134,7 +87,7 @@ pub mod header_structs {
         fn from_reader(reader: &mut BinaryReader) -> Result<Self, BinaryReaderError> {
             reader.assert_bytes(b"DCP\0")?;
             reader.assert_bytes(b"DFLT")?;
-            let unks: Vec<u32> = reader.read_vec(6)?;
+            let _unks: Vec<u32> = reader.read_vec(6)?;
             reader.assert_bytes(b"DCS\0")?;
 
             let decompressed_size = reader.read_u32()?;
@@ -142,13 +95,8 @@ pub mod header_structs {
 
             Ok(
                 Self {
-                    dcp: *b"DCP\0",
-                    dflt: *b"DFLT", 
-                    unks: 
-                    *unks.as_array().unwrap(), 
-                    dcs: *b"DCS\0", 
                     decompressed_size,
-                    compressed_size, 
+                    compressed_size 
                 }
             )  
         }
@@ -178,90 +126,25 @@ pub mod header_structs {
     /// Compression header (with variation in the `version` fields) in all FromSoft games after Demon's Souls.
     /// NOTE: Not asserting the five 'version' fields so that we can guess when a new format is available.
     pub struct DCXHeader {
-        dcx: [u8; 4], // asserted b"DCX\0"
-        pub version1: u32, // [0x10000, 0x11000]
-        unk1: u32, // asserted 0x18
-        unk2: u32, // asserted 0x24
-        pub version2: u32, // [0x24, 0x44]
-        pub version3: u32, //  [0x2C, 0x4C, `0x50 + chunk_count * 0x10` (DCX_EDGE)]
-        dcs: [u8; 4], // asserted b"DCS\0"
+        pub version_info: DCXVersionInfo,
+
         pub decompressed_size: u32,
         pub compressed_size: u32,
-        dcp: [u8; 4], // asserted b"DCP\0"
+
         pub compression_type: [u8; 4], // asserted (b"ZSTD", b"EDGE", b"DFLT", b"KRAK")
-        unk3: u32, // asserted 0x20
-        pub compression_level: u8, // [6, 8, 9, variable (DCX_ZSTD)]
-        _compression_level_pad: [u8; 3], // 3 * b"\0" padding
-        pub version5: u32, // [0, 0x10000]
-        pub version6: u32, // [0, 0xF000000]
-        unk4: u32, // asserted 0
-        pub version7: u32, // [0x10100, 0x101000]
+        pub compression_level: u8 // [6, 8, 9, variable (DCX_ZSTD)]
     }
     
     impl DCXHeader {
-        pub fn new(
-            v1: u32,
-            v2: u32,
-            v3: u32,
-            decompressed: u32,
-            compressed: u32,
-            compression_type: [u8; 4],
-            compression_level: u8,
-            v5: u32,
-            v6: u32,
-            v7: u32
-            ) -> Self {
-
+        pub fn new(version_info: DCXVersionInfo, decompressed: u32, compressed: u32, compression_level: Option<u8>) -> Self {
             Self {
-                dcx: *b"DCX\0",
-                version1: v1,
-                unk1: 0x18,
-                unk2: 0x24,
-                version2: v2,
-                version3: v3,
-                dcs: *b"DCS\0",
+                version_info,
                 decompressed_size: decompressed,
                 compressed_size: compressed,
-                dcp: *b"DCP\0",
-                compression_type: compression_type,
-                unk3: 0x20,
-                compression_level: compression_level,
-                _compression_level_pad: *b"\0\0\0",
-                version5: v5,
-                version6: v6,
-                unk4: 0u32,
-                version7: v7,
+                compression_type: version_info.compression_type,
+                compression_level: compression_level.or(version_info.compression_level).unwrap_or(0)
             }
         }
-
-        pub fn from_version_info(vinfo: DCXVersionInfo, compressed_size: u32, decompressed_size: u32, compression_level: Option<u8>) -> Self {
-            DCXHeader::new(
-                vinfo.version1,
-                vinfo.version2,
-                vinfo.version3.unwrap(),
-                decompressed_size,
-                compressed_size,
-                vinfo.compression_type,
-                compression_level.or(vinfo.compression_level).unwrap_or(0),
-                vinfo.version5,
-                vinfo.version6,
-                vinfo.version7,
-            )
-        }
-
-        ///Extract non-constant field values.
-        pub fn get_version_info(&self) -> DCXVersionInfo {
-            DCXVersionInfo {
-                compression_type: self.compression_type,
-                version1: self.version1,
-                version2: self.version2,
-                version3: Some(self.version3),
-                compression_level: Some(self.compression_level),
-                version5: self.version5,
-                version6: self.version6,
-                version7: self.version7,
-            }
-        } 
     }
     
     impl IO for DCXHeader {
@@ -295,7 +178,7 @@ pub mod header_structs {
 
             reader.assert::<u32>(0x20)?; //DCP header size
 
-            let compression_level = reader.read_u8()?;
+            let compression_level = Some(reader.read_u8()?);
             reader.assert_bytes(b"\0\0\0")?; // compression level pad
 
             let version5 = reader.read_u32()?;
@@ -303,17 +186,16 @@ pub mod header_structs {
             reader.assert::<u32>(0u32)?; // unk4
             let version7 = reader.read_u32()?;
 
+            let vinfo = DCXVersionInfo {
+                version1, version2, version3, version5, version6, version7,
+                compression_type, compression_level
+            };
+
             Ok(Self::new(
-                version1,
-                version2,
-                version3,
+                vinfo,
                 decompressed_size,
                 compressed_size,
-                compression_type,
-                compression_level,
-                version5,
-                version6,
-                version7
+                compression_level
             ))
         }
 
@@ -337,16 +219,18 @@ pub mod header_structs {
         fn to_writer(&mut self, writer: &mut BinaryWriter) -> Result<(), BinaryWriterError> {
             writer.write_bytes(b"DCX\0")?;
 
-            writer.write_u32(self.version1)?;
+            let vinfo = &self.version_info;
+
+            writer.write_u32(vinfo.version1)?;
             writer.write_u32(0x18u32)?;
             writer.write_u32(0x24u32)?;
-            writer.write_u32(self.version2)?;
-            writer.write_u32(self.version3)?;
+            writer.write_u32(vinfo.version2)?;
+            writer.write_u32(vinfo.version3)?;
 
             writer.write_bytes(b"DCS\0")?;
 
-            writer.write_u32(self.decompressed_size as u32)?;
-            writer.write_u32(self.compressed_size as u32)?;
+            writer.write_u32(self.decompressed_size)?;
+            writer.write_u32(self.compressed_size)?;
 
             writer.write_bytes(b"DCP\0")?;
             writer.write_bytes(&self.compression_type)?;
@@ -354,12 +238,12 @@ pub mod header_structs {
             writer.write_u32(0x20u32)?;
 
             writer.write_u8(self.compression_level)?;
-            writer.write_bytes(&self._compression_level_pad)?;
+            writer.write_bytes(b"\0\0\0")?;
 
-            writer.write_u32(self.version5)?;
-            writer.write_u32(self.version6)?;
+            writer.write_u32(vinfo.version5)?;
+            writer.write_u32(vinfo.version6)?;
             writer.write_u32(0u32)?;
-            writer.write_u32(self.version7)?;
+            writer.write_u32(vinfo.version7)?;
 
             debug_assert_eq!(writer.length(), 68);
 
@@ -373,7 +257,7 @@ pub mod header_structs {
             let mut debug = f.debug_struct("DCXHeader");
             debug.field("Compressed Size", &self.compressed_size);
             debug.field("Uncompressed Size", &self.decompressed_size);
-            debug.field("Version Info", &self.get_version_info());
+            debug.field("Version Info", &self.version_info);
 
             debug.finish()
         }
@@ -387,33 +271,19 @@ pub mod header_structs {
 
 
     pub struct DCXEdgeSubheader {
-        dca: [u8; 4], // asserted b"DCA\0"
         pub dca_size: u32,
-        egdt: [u8; 4], // asserted b"EgdT"
-        unk1: u32, // asserted 0x10100
-        unk2: u32, // asserted 0x24
-        unk3: u32, // asserted 0x10
-        unk4: u32, // asserted 0x10000
         pub last_block_decompressed_size: u32,
         pub egdt_size: u32,
         pub chunk_count: u32,
-        unk5: u32, // asserted 0x100000
     }
     
     impl DCXEdgeSubheader {
         pub fn new(dca_size: u32, last_block_size: u32, egdt_size: u32, chunk_count: u32) -> Self {
             Self {
-                dca: *b"DCA\0",
-                dca_size: dca_size,
-                egdt: *b"EgdT",
-                unk1: 0x10100,
-                unk2: 0x24,
-                unk3: 0x10,
-                unk4: 0x10000,
+                dca_size,
                 last_block_decompressed_size: last_block_size,
-                egdt_size: egdt_size,
-                chunk_count: chunk_count,
-                unk5: 0x100000,
+                egdt_size,
+                chunk_count,
             }
         }
     }
@@ -466,8 +336,9 @@ pub mod header_structs {
 }
 
 #[allow(non_camel_case_types)]
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum DCXType {
+    #[default]
     Unknown = -1, // could not be detected
     ///No compression
     Null = 0,
@@ -538,8 +409,7 @@ impl DCXType {
 
         reader.set_position(0)?;
         let header = DCXHeader::from_reader(reader)?;
-        let header_vinfo = header.get_version_info();
-        let dcx_type = DCXType::from_version_info(&header_vinfo);
+        let dcx_type = DCXType::from_version_info(&header.version_info);
 
         #[allow(irrefutable_let_patterns)]
         if let dcx = dcx_type.unwrap_or(Self::Unknown) {
@@ -558,7 +428,7 @@ impl DCXType {
                     compression_type: *b"EDGE",
                     version1: 0x10000,
                     version2: 0x24,
-                    version3: None,
+                    version3: 0, // unused in EDGE
                     compression_level: Some(9),
                     version5: 0x10000,
                     version6: 0,
@@ -571,7 +441,7 @@ impl DCXType {
                     compression_type: *b"DFLT",
                     version1: 0x10000,
                     version2: 0x24,
-                    version3: Some(0x2C),
+                    version3: 0x2C,
                     compression_level: Some(9),
                     version5: 0,
                     version6: 0,
@@ -584,7 +454,7 @@ impl DCXType {
                     compression_type: *b"DFLT",
                     version1: 0x10000,
                     version2: 0x44,
-                    version3: Some(0x4C),
+                    version3: 0x4C,
                     compression_level: Some(9),
                     version5: 0,
                     version6: 0,
@@ -597,7 +467,7 @@ impl DCXType {
                     compression_type: *b"DFLT",
                     version1: 0x11000,
                     version2: 0x44,
-                    version3: Some(0x4C),
+                    version3: 0x4C,
                     compression_level: Some(8),
                     version5: 0,
                     version6: 0,
@@ -610,7 +480,7 @@ impl DCXType {
                     compression_type: *b"DFLT",
                     version1: 0x11000,
                     version2: 0x44,
-                    version3: Some(0x4C),
+                    version3: 0x4C,
                     compression_level: Some(9),
                     version5: 0,
                     version6: 0,
@@ -623,7 +493,7 @@ impl DCXType {
                     compression_type: *b"DFLT",
                     version1: 0x11000,
                     version2: 0x44,
-                    version3: Some(0x4C),
+                    version3: 0x4C,
                     compression_level: Some(9),
                     version5: 0,
                     version6: 0xF000000,
@@ -636,7 +506,7 @@ impl DCXType {
                     compression_type: *b"KRAK",
                     version1: 0x11000,
                     version2: 0x44,
-                    version3: Some(0x4C),
+                    version3: 0x4C,
                     compression_level: Some(6),
                     version5: 0,
                     version6: 0,
@@ -649,7 +519,7 @@ impl DCXType {
                     compression_type: *b"ZSTD",
                     version1: 0x11000,
                     version2: 0x44,
-                    version3: Some(0x4C),
+                    version3: 0x4C,
                     compression_level: None,
                     version5: 0,
                     version6: 0,
@@ -677,7 +547,7 @@ impl DCXType {
                     compression_type: [b'D', b'F', b'L', b'T'],
                     version1: 0x10000,
                     version2: 0x24,
-                    version3: Some(0x2C),
+                    version3: 0x2C,
                     compression_level: Some(9),
                     version5: 0,
                     version6: 0,
@@ -688,7 +558,7 @@ impl DCXType {
                     compression_type: [b'D', b'F', b'L', b'T'],
                     version1: 0x10000,
                     version2: 0x44,
-                    version3: Some(0x4C),
+                    version3: 0x4C,
                     compression_level: Some(9),
                     version5: 0,
                     version6: 0,
@@ -699,7 +569,7 @@ impl DCXType {
                     compression_type: [b'D', b'F', b'L', b'T'],
                     version1: 0x11000,
                     version2: 0x44,
-                    version3: Some(0x4C),
+                    version3: 0x4C,
                     compression_level: Some(8),
                     version5: 0,
                     version6: 0,
@@ -710,7 +580,7 @@ impl DCXType {
                     compression_type: [b'D', b'F', b'L', b'T'],
                     version1: 0x11000,
                     version2: 0x44,
-                    version3: Some(0x4C),
+                    version3: 0x4C,
                     compression_level: Some(9),
                     version5: 0,
                     version6: 0,
@@ -721,7 +591,7 @@ impl DCXType {
                     compression_type: [b'D', b'F', b'L', b'T'],
                     version1: 0x11000,
                     version2: 0x44,
-                    version3: Some(0x4C),
+                    version3: 0x4C,
                     compression_level: Some(9),
                     version5: 0,
                     version6: 0xF000000,
@@ -733,7 +603,7 @@ impl DCXType {
                     compression_type: [b'D', b'F', b'L', b'T'],
                     version1: 0x11000,
                     version2: 0x44,
-                    version3: Some(0x4C),
+                    version3: 0x4C,
                     compression_level: Some(9),
                     version5: 0,
                     version6: 0x15000000,
@@ -744,7 +614,7 @@ impl DCXType {
                     compression_type: [b'K', b'R', b'A', b'K'],
                     version1: 0x11000,
                     version2: 0x44,
-                    version3: Some(0x4C),
+                    version3: 0x4C,
                     compression_level: Some(6),
                     version5: 0,
                     version6: 0,
@@ -756,7 +626,7 @@ impl DCXType {
                     compression_type: [b'K', b'R', b'A', b'K'],
                     version1: 0x11000,
                     version2: 0x44,
-                    version3: Some(0x4C),
+                    version3: 0x4C,
                     compression_level: Some(9),
                     version5: 0,
                     version6: 0,
@@ -767,7 +637,7 @@ impl DCXType {
                     compression_type: [b'Z', b'S', b'T', b'D'],
                     version1: 0x11000,
                     version2: 0x44,
-                    version3: Some(0x4C),
+                    version3: 0x4C,
                     compression_level: _,
                     version5: 0,
                     version6: 0,
@@ -780,7 +650,7 @@ impl DCXType {
 }
 
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum CompressSettings {
     ///Oodle (oo2core) compression from RAD game tools. Requires external Oodle DLL loaded.
     Oodle(OodleSettings),
@@ -853,13 +723,10 @@ impl Decompress {
         let dca_start = reader.position() as u32;
         let subheader = DCXEdgeSubheader::from_reader(&mut reader)?;
 
-        let hv3 = header
-            .get_version_info().version3
-            .ok_or(DCXError::invalid_data("Header has no `version3`."))?;
-
-        if hv3 != 0x50 + subheader.chunk_count * 0x10 {
+        let expected = 0x50 + subheader.chunk_count * 0x10;
+        if header.version_info.version3 != expected {
             return Err(DCXError::invalid_data(
-                "DCX_EDGE header 'version3' field does not match expected value (0x50 + chunk_count * 0x10)."
+                format!("DCX_EDGE header 'version3' field does not match expected value ({expected}).")
             ).into());
         }
 
@@ -1056,6 +923,9 @@ impl Decompress {
 
     ///Takes compressed raw bytes and returns decompressed bytes and DCXType.
     ///Returns unchanged with `DCXType::Null` if buffer doesn't begin with DCX magic.
+    /// 
+    /// # Safety
+    ///Function may call Oodle for `DCX_KRAK` decompression. Safety cannot be guaranteed for an external library.
     pub unsafe fn raw(raw_buffer: &[u8]) -> Result<(Vec<u8>, DCXType), FerrisoulsError> {
         let mut reader = BinaryReader::new(raw_buffer, true, false);
 
@@ -1191,9 +1061,12 @@ impl Decompress {
         }
     }
 
+    ///Decompresses a file from a given path.
+    /// 
+    /// # Safety
+    ///Function may call Oodle for `DCX_KRAK` decompression. Safety cannot be guaranteed for an external library.
     pub unsafe fn file(path: &Path) -> Result<(Vec<u8>, DCXType), FerrisoulsError> {
-        let mut file_data = Vec::new();
-        File::open(path)?.read_to_end(&mut file_data)?;
+        let file_data = std::fs::read(path)?;
         unsafe { Self::raw(&file_data) }
     }
 
@@ -1209,7 +1082,7 @@ impl Compress {
 
     ///Special compression handling for DCX_EDGE type.
     pub fn dcx_edge(raw_buffer: &[u8]) -> Result<Vec<u8>, FerrisoulsError> {
-        let decompressed_size = raw_buffer.len();
+        let decompressed_size = raw_buffer.len() as u32;
 
         if decompressed_size == 0 {
             return Err(DCXError::invalid_data("Decompressed buffer is empty!").into());
@@ -1217,7 +1090,7 @@ impl Compress {
 
         let mut writer = BinaryWriter::default();
 
-        let chunk_count = (decompressed_size + 0xFFFF) / 0x10000;
+        let chunk_count = decompressed_size.div_ceil(0x10000);
         let remainder = decompressed_size % 0x10000;
         let last_block_decompressed_size = if remainder == 0 {
             0x10000
@@ -1225,35 +1098,31 @@ impl Compress {
             remainder
         };
 
-        let version_info = DCXType::DCX_EDGE
+        let mut version_info = DCXType::DCX_EDGE
             .get_version_info()
             .unwrap();
+        version_info.version3 = 0x50 + chunk_count * 0x10; 
 
-        let mut header = DCXHeader::new(
-            version_info.version1,
-            version_info.version2,
-            (0x50 + chunk_count * 0x10) as u32,
-            decompressed_size as u32,
-            0u32,
-            version_info.compression_type,
-            version_info.compression_level.unwrap(),
-            version_info.version5,
-            version_info.version6,
-            version_info.version7,
-        );
+        let mut header = DCXHeader {
+            version_info,
+            decompressed_size,
+            compressed_size: 0u32,
+            compression_type: version_info.compression_type,
+            compression_level: version_info.compression_level.unwrap()
+        };
 
         writer.append(header.to_bytes()?);
 
-        let dca_start = writer.position() as u32;
+        let _dca_start = writer.position() as u32;
 
         let egdt_size = 0x10 * chunk_count + 0x24;
         let dca_size = egdt_size + 8;
 
         let mut subheader = DCXEdgeSubheader::new(
-            dca_size as u32,
-            remainder as u32,
-            egdt_size as u32,
-            chunk_count as u32,
+            dca_size,
+            last_block_decompressed_size,
+            egdt_size,
+            chunk_count,
         );
 
         writer.append(subheader.to_bytes()?);
@@ -1268,11 +1137,11 @@ impl Compress {
         let data_start = writer.position();
         let mut compressed_size = 0usize;
 
-        for i in 0..chunk_count {
-            let decompressed_chunk_size = if i < chunk_count - 1 {
+        for i in 0..chunk_count as usize {
+            let decompressed_chunk_size = if i < chunk_count as usize - 1 {
                 0x10000
             } else {
-                last_block_decompressed_size
+                last_block_decompressed_size as usize
             };
 
             let raw_offset = i * 0x10000;
@@ -1291,19 +1160,19 @@ impl Compress {
                 decompressed_chunk_size
             };
 
-            writer.fill(format!("offset{i}"), (writer.position() - data_start) as u32);
-            writer.fill(format!("size{i}"), written_chunk_size as u32);
-            writer.fill(format!("is_compressed{i}"), is_compressed as u32);
+            writer.fill(format!("offset{i}"), (writer.position() - data_start) as u32)?;
+            writer.fill(format!("size{i}"), written_chunk_size as u32)?;
+            writer.fill(format!("is_compressed{i}"), is_compressed as u32)?;
 
             compressed_size += written_chunk_size;
 
             if is_compressed {
                 writer.append(chunk);
             } else {
-                writer.append(decompressed_chunk.to_vec());
+                writer.append(decompressed_chunk);
             }
 
-            writer.pad_align(0x10);
+            writer.pad_align(0x10)?;
         }
 
         writer.write_value_at(0x20, compressed_size as u32)?;
@@ -1321,7 +1190,7 @@ impl Compress {
 
         let mut writer = BinaryWriter::default();
 
-        let chunk_count = (decompressed_size + 0xFFFF) / 0x10000;
+        let chunk_count = decompressed_size.div_ceil(0x10000);
         let remainder = decompressed_size % 0x10000;
         let last_block_decompressed_size = if remainder == 0 {
             0x10000
@@ -1373,10 +1242,10 @@ impl Compress {
             ));
 
             writer.append(chunk);
-            writer.pad_align(0x10);
+            writer.pad_align(0x10)?;
         }
 
-        writer.fill("CompressedSize".to_string(), (writer.position() - data_start) as u32);
+        writer.fill("CompressedSize", (writer.position() - data_start) as u32)?;
 
         let dca_start = writer.position();
         writer.write_bytes(b"DCA\0")?;
@@ -1399,8 +1268,8 @@ impl Compress {
             writer.write_u32(is_compressed)?;
         }
 
-        writer.fill("EgdTSize".to_string(), (writer.position() - egdt_start) as u32);
-        writer.fill("DCASize".to_string(), (writer.position() - dca_start) as u32);
+        writer.fill("EgdTSize", (writer.position() - egdt_start) as u32)?;
+        writer.fill("DCASize", (writer.position() - dca_start) as u32)?;
 
         Ok(writer.into_inner())
     }
@@ -1417,7 +1286,10 @@ impl Compress {
         Ok(compressed)
     }
 
-    ///Compresses raw bytes and returns them
+    ///Compresses raw bytes as per `settings` and returns them.
+    /// 
+    /// # Safety
+    ///Function may call Oodle for `DCX_KRAK` decompression. Safety cannot be guaranteed for an external library.
     pub unsafe fn raw(raw_buffer: &[u8], settings: &CompressSettings) -> Result<Vec<u8>, FerrisoulsError> {
         let compressed = match settings {
             CompressSettings::Unknown => return Err(DCXError::unsupported("Cannot compress unknown DCX type.").into()),
@@ -1477,7 +1349,7 @@ impl Compress {
                     .get_version_info()
                     .ok_or(DCXError::invalid_data("Compression type has no version information."))?;
 
-                let mut output = DCXHeader::from_version_info(vinfo, compressed.len() as u32, raw_buffer.len() as u32, level_override)
+                let mut output = DCXHeader::new(vinfo, compressed.len() as u32, raw_buffer.len() as u32, level_override)
                     .to_bytes()?;
 
                 output.extend_from_slice(b"DCA\0\x00\x00\x00\x08");
@@ -1494,15 +1366,19 @@ impl Compress {
         }
     }
 
-    ///Compresses a file to the same directory, with `.compressed` appended to the file extension
+    ///Compresses a file to the same directory, with `.dcx` appended to the file extension.
+    /// 
+    /// # Safety
+    ///Function may call Oodle for `DCX_KRAK` decompression. Safety cannot be guaranteed for an external library.
     pub unsafe fn file(path: &Path, settings: &CompressSettings) -> Result<(), FerrisoulsError> {
-        let output_file = path.with_added_extension("compressed");
+        let file_data = std::fs::read(path)?;
+        if file_data[..4] != *b"DCX\0" {
+            return Err("Cannot compress file already compressed with DCX.".into())
+        }
 
-        let mut file_data = Vec::new();
-        File::open(path)?.read_to_end(&mut file_data)?;
         let compressed = unsafe { Self::raw(&file_data, settings)? };
 
-        let mut file = File::create_new(output_file)?;
+        let mut file = File::create_new(path.with_added_extension("dcx"))?;
         file.write_all(&compressed)?;
 
         Ok(())
@@ -1589,12 +1465,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn get_dcxtype_from_file() -> Result<(), FerrisoulsError> {
+    fn get_dcxtype_from_file() {
         let path = Path::new("tests/01_common.sblytbnd.dcx");
-        let r = DCXType::detect_from_file(path)?;
-        let h = DCXHeader::from_file(path)?;
-        println!("{:?}\n{}", r, h);
-        return Ok(());
+        let r = DCXType::detect_from_file(path).unwrap();
+        let h = DCXHeader::from_file(path).unwrap();
+        println!("{:?}\n{}", r, h)
         /*
         DCX_KRAK
         DCXHeader {
@@ -1604,7 +1479,7 @@ mod tests {
                 compression_type: KRAK,
                 version1: 0x11000,
                 version2: 0x44,
-                version3: Some(0x4c),
+                version3: 0x4C,
                 compression_level: Some(0x6),
                 version5: 0x0,
                 version6: 0x0,
@@ -1615,7 +1490,7 @@ mod tests {
 
     #[test]
     fn test_compress() {
-        unsafe { oodle::auto_oodle(); }
+        unsafe { oodle::auto_oodle().unwrap(); }
 
         let bytes = std::fs::read("tests/01_common.sblytbnd.dcx").unwrap();
         println!("Successfully read {:?} bytes", bytes.len());
@@ -1644,7 +1519,7 @@ mod tests {
         let (data,_) = Verify::file(path).unwrap();
         let (data,_) = unsafe { Decompress::raw(&data).unwrap() };
 
-        let mut emevd = unsafe { EMEVD::from_bytes(&data).unwrap() };
+        let mut emevd = EMEVD::from_bytes(&data).unwrap();
 
         emevd.linked_file_offsets = Vec::new(); // fix invalid linked files; e.g. [0]
 

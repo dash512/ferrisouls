@@ -1,11 +1,10 @@
 //! A simple TPF binder, which is essentially just a generic BND4 that contains textures in DDS format.
 
-use std::io::Write;
 use std::path::Path;
 
 use crate::binary::{BinaryReader, BinaryWriter, IO};
 use crate::binders::{Binder, BinderEntry};
-use crate::dcx::{Compress, CompressSettings, DCXType, DCXType::DCP_EDGE, Decompress};
+use crate::dcx::{Compress, CompressSettings, DCXType::DCP_EDGE, Decompress};
 use crate::errors::{BinaryReaderError, BinaryWriterError, FerrisoulsError};
 use crate::textures::dds::{AlphaMode, D3D10ResourceDimension, DDS, DDSCAPS2, DX10Header, ResourceMisc};
 use crate::textures::headerizer;
@@ -92,7 +91,6 @@ impl TextureType {
             Self::Cubemap => Ok(1),
             Self::Volume => Ok(2),
             Self::TextureArray => Ok(3),
-            t => Err(format!("Invalid TextureType: {:?}", t).into())
         }
     }
 }
@@ -120,12 +118,13 @@ impl FloatStruct {
         Ok(FloatStruct { unk00, values: vals })
     }
  
-    fn write(&self, writer: &mut BinaryWriter) {
-        writer.write_i32(self.unk00);
-        writer.write_i32(self.values.len() as i32 * 4);
+    fn write(&self, writer: &mut BinaryWriter) -> Result<(), BinaryWriterError> {
+        writer.write_i32(self.unk00)?;
+        writer.write_i32(self.values.len() as i32 * 4)?;
         for i in &self.values {
-            writer.write_f32(i.clone());
+            writer.write_f32(*i)?;
         }
+        Ok(())
     }
 }
 
@@ -211,11 +210,10 @@ impl TPFTexture {
         let magic = bytes.get(0..4);
         let is_gnf = magic == Some(b"GNF ".as_slice());
         if platform == TPFPlatform::PC || platform == TPFPlatform::Switch || is_gnf {
-            if magic == Some(b"DDS ".as_slice()) {
-                if let Ok(dds) = DDS::from_bytes(&bytes) {
+            if magic == Some(b"DDS ".as_slice())
+                && let Ok(dds) = DDS::from_bytes(&bytes) {
                     tex.texture_type = Self::dds_texture_type(&dds);
                 }
-            }
             tex.data = bytes;
             return Ok(tex);
         }
@@ -260,8 +258,8 @@ impl TPFTexture {
             tex.texture_type = Self::dds_texture_type(&dds);
 
             header.dxgi_format = dds.dxgi_format();
-            header.width = dds.header.width as i32;
-            header.height = dds.header.height as i32;
+            header.width = dds.header.width;
+            header.height = dds.header.height;
             header.texture_count = match tex.texture_type {
                 TextureType::TPFTexture => 1,
                 TextureType::Cubemap => 6,
@@ -296,7 +294,7 @@ impl TPFTexture {
     ///Returns `DDS` object built from headerized self.
     pub fn to_dds(&self) -> Result<DDS, FerrisoulsError> {
         let (bytes, _) = self.headerize()?;
-        let mut dds = DDS::from_bytes(&bytes)?;
+        let dds = DDS::from_bytes(&bytes)?;
 
         Ok(dds)
     }
@@ -316,7 +314,7 @@ impl TPFTexture {
     ///`ImageFormat::DDS(_)` re-encodes and thus if you want to write the raw dds contained in this `TPFTexture`,
     /// use `texture.to_dds()?.to_file(path)`.
     pub fn save_as(&self, path: &Path, format: ImageFormat) -> Result<(), FerrisoulsError> {
-        let mut dds = self.to_dds()?;
+        let dds = self.to_dds()?;
         dds.to_image()?.save(path, format)
     }
 
@@ -417,11 +415,10 @@ impl TPFTexture {
         // Formerly 'Flags2', as seen in Yabber
         let has_float_struct = reader.matches(|r| r.read_i32(), &[0, 1])? == 1;
  
-        if platform.is_dx10_console() {
-            if let Some(header) = header.as_mut() {
+        if platform.is_dx10_console()
+            && let Some(header) = header.as_mut() {
                 header.dxgi_format = DxgiFormat::from_id_extended(reader.read_i32()?.clamp(0, 0xFF) as u8).unwrap_or_default();
             }
-        }
  
         let float_struct = if has_float_struct { 
             Some(FloatStruct::read(reader)?
@@ -492,32 +489,32 @@ impl TPFTexture {
             self.mipmap_count = dds.header.mipmap_count as u8;
         }
  
-        writer.reserve::<u32>(&format!("FileData{index}"));
-        writer.reserve::<i32>(&format!("FileSize{index}"));
+        writer.reserve::<u32>(&format!("FileData{index}"))?;
+        writer.reserve::<i32>(&format!("FileSize{index}"))?;
  
-        writer.write_u8(self.format);
-        writer.write_u8(self.texture_type.to_u8()?);
-        writer.write_u8(self.mipmap_count);
-        writer.write_u8(self.texture_flags as u8);
+        writer.write_u8(self.format)?;
+        writer.write_u8(self.texture_type.to_u8()?)?;
+        writer.write_u8(self.mipmap_count)?;
+        writer.write_u8(self.texture_flags)?;
  
         if platform.has_tex_header() {
             let header = self
                 .header
                 .as_ref()
-                .ok_or_else(|| format!("TPFTexture {} is missing its header", self.name))?;
-            writer.write_i16(header.width as i16);
-            writer.write_i16(header.height as i16);
+                .ok_or(format!("TPFTexture {} is missing its header", self.name))?;
+            writer.write_i16(header.width as i16)?;
+            writer.write_i16(header.height as i16)?;
  
             if platform == TPFPlatform::Xbox360 {
-                writer.write_i32(0);
+                writer.write_i32(0)?;
             } else if platform == TPFPlatform::PS3 {
-                writer.write_i32(header.unk1 as i32);
+                writer.write_i32(header.unk1 as i32)?;
                 if tpf_flags != 0 {
-                    writer.write_i32(header.remap);
+                    writer.write_i32(header.remap)?;
                 }
             } else if platform.is_dx10_console() {
-                writer.write_i32(header.texture_count);
-                writer.write_i32(header.unk2 as i32);
+                writer.write_i32(header.texture_count)?;
+                writer.write_i32(header.unk2 as i32)?;
 
                 if platform.is_switch2() {
                     writer.write_u16(header.unk3_swi2)?;
@@ -526,31 +523,32 @@ impl TPFTexture {
             }
         }
  
-        writer.reserve::<u32>(&format!("FileName{index}"));
+        writer.reserve::<u32>(&format!("FileName{index}"))?;
         // Formerly 'Flags2', as seen in Yabber
-        writer.write_i32(if self.float_struct.is_none() { 0 } else { 1 });
+        writer.write_i32(if self.float_struct.is_none() { 0 } else { 1 })?;
  
         if platform.is_dx10_console() {
             let header = self
                 .header
                 .as_ref()
-                .ok_or_else(|| format!("TPFTexture {} is missing its header", self.name))?;
-            writer.write_i32(header.dxgi_format.id() as i32);
+                .ok_or(format!("TPFTexture {} is missing its header", self.name))?;
+            writer.write_i32(header.dxgi_format.id() as i32)?;
         }
 
         if let Some(fs) = &self.float_struct {
-            fs.write(writer);
+            fs.write(writer)?;
         }
         Ok(())
     }
  
-    pub fn write_name(&self, writer: &mut BinaryWriter, index: usize, encoding: u8) {
-        writer.fill(&format!("FileName{index}"), writer.position() as u32);
+    pub fn write_name(&self, writer: &mut BinaryWriter, index: usize, encoding: u8) -> Result<(), BinaryWriterError> {
+        writer.fill(format!("FileName{index}"), writer.position() as u32)?;
         if encoding == 1 {
-            writer.write_utf16(&self.name, true);
+            writer.write_utf16(&self.name, true)?;
         } else if encoding == 0 || encoding == 2 {
-            writer.write_shift_jis(&self.name, true);
+            writer.write_shift_jis(&self.name, true)?;
         }
+        Ok(())
     }
  
     ///Returns the final size of the TPFTexture that was written.
@@ -559,7 +557,7 @@ impl TPFTexture {
     /// 
     ///Compressor is unsafe due to calling oodle for KRAK. TPF entries are always DCP_EDGE and thus will never call unsafe code.
     pub fn write_data(&self, writer: &mut BinaryWriter, settings: CompressSettings, index: usize) -> Result<i32, BinaryWriterError> {
-        writer.fill(&format!("FileData{index}"), writer.position() as u32);
+        writer.fill(format!("FileData{index}"), writer.position() as u32)?;
  
         let compressed;
         let bytes: &[u8] = if self.texture_flags == 2 || self.texture_flags == 3 {
@@ -571,8 +569,8 @@ impl TPFTexture {
             &self.data
         };
  
-        writer.fill(&format!("FileSize{index}"), bytes.len() as i32);
-        writer.write_bytes(bytes);
+        writer.fill(format!("FileSize{index}"), bytes.len() as i32)?;
+        writer.write_bytes(bytes)?;
  
         Ok(bytes.len() as i32)
     }
@@ -654,7 +652,7 @@ impl IO for TPF {
  
         reader.read_i32()?; // Data length
         let file_count = reader.read_i32()?;
-        reader.skip(1); // Platform
+        reader.skip(1)?; // Platform
         let flags = reader.matches(|r| r.read_u8(), &[0, 1, 2, 3])?;
         let encoding = reader.matches(|r| r.read_u8(), &[0, 1, 2])?;
         reader.assert::<u8>(0)?;
@@ -666,9 +664,9 @@ impl IO for TPF {
             // On Switch, this will ALWAYS be either the pointer to the next texture or, in the case
             // of a single texture, the texture name string. String values will never be this low.
             let saved = reader.position();
-            reader.set_position(0x24);
+            reader.set_position(0x24)?;
             let v = reader.read_i32()?;
-            reader.set_position(saved);
+            reader.set_position(saved)?;
             if v > 0xD {
                 platform = TPFPlatform::Switch;
             }
@@ -684,13 +682,13 @@ impl IO for TPF {
     fn to_writer(&mut self, writer: &mut BinaryWriter) -> Result<(), BinaryWriterError> {
         let platform = self.platform;
         writer.big_endian = platform.is_big_endian();
-        writer.write_ascii("TPF\0", false);
-        writer.reserve::<i32>("DataSize");
-        writer.write_i32(self.textures.len() as i32);
-        writer.write_u8(if platform == TPFPlatform::Switch { 4 } else { platform as u8 });
-        writer.write_u8(self.tpf_flags);
-        writer.write_u8(self.encoding);
-        writer.write_u8(0);
+        writer.write_ascii("TPF\0", false)?;
+        writer.reserve::<i32>("DataSize")?;
+        writer.write_i32(self.textures.len() as i32)?;
+        writer.write_u8(if platform == TPFPlatform::Switch { 4 } else { platform as u8 })?;
+        writer.write_u8(self.tpf_flags)?;
+        writer.write_u8(self.encoding)?;
+        writer.write_u8(0)?;
  
         let tpf_flags = self.tpf_flags;
         for (i, tex) in self.textures.iter_mut().enumerate() {
@@ -698,15 +696,15 @@ impl IO for TPF {
         }
  
         for (i, tex) in self.textures.iter().enumerate() {
-            tex.write_name(writer, i, self.encoding);
+            tex.write_name(writer, i, self.encoding)?;
         }
  
         let mut texture_padding_size = 0x4;
         if platform == TPFPlatform::PS3 {
-            writer.pad(0x100);
+            writer.pad(0x100)?;
             texture_padding_size = 0x80;
         } else if platform == TPFPlatform::PS4 {
-            writer.pad(0x10);
+            writer.pad(0x10)?;
         }
  
         let data_start = writer.position();
@@ -714,7 +712,7 @@ impl IO for TPF {
         for (i, tex) in self.textures.iter().enumerate() {
             // Padding for texture data varies wildly across games, so don't worry about this too much
             if !tex.data.is_empty() {
-                writer.pad(texture_padding_size);
+                writer.pad(texture_padding_size)?;
             }
  
             texture_data_size += tex.write_data(
@@ -724,10 +722,10 @@ impl IO for TPF {
             )? as i64;
         }
         if platform == TPFPlatform::PS3 {
-            writer.pad(texture_padding_size);
-            writer.fill("DataSize", texture_data_size as i32);
+            writer.pad(texture_padding_size)?;
+            writer.fill("DataSize", texture_data_size as i32)?;
         } else {
-            writer.fill("DataSize", (writer.position() - data_start) as i32);
+            writer.fill("DataSize", (writer.position() - data_start) as i32)?;
         }
         Ok(())
     }
@@ -742,12 +740,12 @@ impl Binder for TPF {
 
 impl std::fmt::Display for TPF {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "TPF[Platform: {:?} | Flags: {:?} | Encoding: {:?}] {{\n", 
+        let _=writeln!(f, "TPF[Platform: {:?} | Flags: {:?} | Encoding: {:?}] {{", 
             self.platform, self.tpf_flags, self.encoding
         );
         for t in self.iter() {
-            write!(f, "    ");
-            t.fmt(f);
+            let _=write!(f, "    ");
+            let _=t.fmt(f);
         }
         write!(f, "}}")
     }
@@ -762,16 +760,16 @@ mod tests {
 
     #[test]
     fn platform_byte_order() {
-        assert_eq!(TPFPlatform::PC.is_big_endian(), false);
-        assert_eq!(TPFPlatform::PS3.is_big_endian(), true);
+        assert!(!TPFPlatform::PC.is_big_endian());
+        assert!(TPFPlatform::PS3.is_big_endian());
     }
 
     #[test]
     #[ignore = "writes files"]
     fn write_texture() {
-        unsafe {crate::oodle::auto_oodle()};
+        unsafe { crate::oodle::auto_oodle().unwrap() };
 
-        let (tpf, dt) = unsafe {
+        let (tpf, _dt) = unsafe {
             TPF::read(Path::new("tests/common.tpf.dcx")).unwrap()
         };
 
@@ -782,9 +780,9 @@ mod tests {
     #[test]
     #[ignore = "writes files"]
     fn inspct_tpf() {
-        unsafe {crate::oodle::auto_oodle()};
+        unsafe { crate::oodle::auto_oodle().unwrap() };
 
-        let (tpf, dt) = unsafe {
+        let (tpf, _dt) = unsafe {
             TPF::read(Path::new("tests/common.tpf.dcx")).unwrap()
         };
 
@@ -817,9 +815,9 @@ mod tests {
     #[test]
     #[ignore = "writes files"]
     fn fetch_single_icon() -> Result<(), Box<dyn Error>> {
-        unsafe {crate::oodle::auto_oodle()};
+        unsafe { crate::oodle::auto_oodle().unwrap() };
 
-        let (tpf, dt) = unsafe {
+        let (tpf, _dt) = unsafe {
             TPF::read(Path::new("tests/ds3/01_common.tpf.dcx"))?
         };
 

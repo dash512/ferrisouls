@@ -3,21 +3,16 @@
 //! TODO: more documentation here
 
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::{Read, Write};
-use std::path::Path;
 use std::rc::Rc;
 use bitflags::bitflags;
 
 use crate::binary::{BinaryReader, BinaryWriter, IO};
 use crate::binders::{Binder, BinderEntry};
 use crate::binders::bnd4::{BND4, BND4Entry, BND4EntryHeader, BND4Header};
-use crate::dcx::{Compress, Decompress, CompressSettings, DCXType};
 use crate::errors::{BinaryReaderError, BinaryWriterError};
 use crate::errors::FerrisoulsError;
-use crate::formats::param::row::{self, Row};
-use crate::formats::param::paramdef::Paramdef;
-use crate::formats::param::ParamdefMatchOptions;
+use crate::formats::params::row::Row;
+use crate::formats::params::paramdef::Paramdef;
 
 
 bitflags! {
@@ -82,18 +77,18 @@ impl IO for Param {
     fn from_reader(reader: &mut BinaryReader) -> Result<Self, BinaryReaderError> {
         let mut param = Param::default();
 
-        reader.set_position(0x2C);
+        reader.set_position(0x2C)?;
 
         let be = reader.matches(|r| r.read_u8(), &[0u8, 0xFFu8])?;
 
-        param.big_endian = (be == 0xFF);
+        param.big_endian = be == 0xFF;
         reader.big_endian = param.big_endian;
 
         param.format_2d = FormatFlags1::from_bits_retain(reader.read_u8()?);
         param.format_2e = FormatFlags2::from_bits_retain(reader.read_u8()?);
         param.paramdef_format_version = reader.read_u8()?;
 
-        reader.set_position(0);
+        reader.set_position(0)?;
 
         //make a private copy of the file to read row data from later
         let copy = reader.data.get_ref().to_vec();
@@ -133,7 +128,7 @@ impl IO for Param {
             param.param_type = reader.read_shift_jis_fixed(0x20)?;
         }
 
-        reader.skip(4); // Format
+        reader.skip(4)?; // Format
         if int_offset {
             data_start_header = reader.read_i32()? as i64; // Data start
             reader.assert::<i32>(0)?;
@@ -149,7 +144,7 @@ impl IO for Param {
         let get_row_data_offset = |reader: &mut BinaryReader, position: u64|
          -> Result<i64, BinaryReaderError> {
             if long_offset {
-                Ok(reader.get::<i64>(position + 8)? as i64)
+                Ok(reader.get::<i64>(position + 8)?)
             } else {
                 Ok(reader.get::<i32>(position + 4)? as i64)
             }
@@ -205,7 +200,8 @@ impl IO for Param {
 
     ///Serializes file data to a writer.
     fn to_writer(&mut self, writer: &mut BinaryWriter) -> Result<(), BinaryWriterError> {
-        let applied = self.applied_paramdef.as_ref().ok_or_else(|| "Params cannot be written without applying a paramdef.")?;
+        let applied = self.applied_paramdef.as_ref()
+            .ok_or("Params cannot be written without applying a paramdef.")?;
 
         writer.big_endian = self.big_endian;
 
@@ -213,24 +209,24 @@ impl IO for Param {
         let int_offset = f.contains(FormatFlags1::FLAG01) && f.contains(FormatFlags1::INT_DATA_OFFSET);
         let long_offset = f.contains(FormatFlags1::LONG_DATA_OFFSET);
 
-        writer.reserve::<u32>("StringsOffset");
+        writer.reserve::<u32>("StringsOffset")?;
         if int_offset || long_offset {
-            writer.write_i16(0);
+            writer.write_i16(0)?;
         } else {
-            writer.reserve::<u16>("DataStart");
+            writer.reserve::<u16>("DataStart")?;
         }
-        writer.write_i16(self.unk06);
-        writer.write_i16(self.paramdef_data_version);
+        writer.write_i16(self.unk06)?;
+        writer.write_i16(self.paramdef_data_version)?;
 
         if self.rows.len() > u16::MAX as usize {
             return Err(format!("Param \"{}\" has more than {} rows and cannot be saved.",
                 applied.param_type,u16::MAX).into());
         }
-        writer.write_u16(self.rows.len() as u16);
+        writer.write_u16(self.rows.len() as u16)?;
 
         if f.contains(FormatFlags1::OFFSET_PARAM_TYPE) {
-            writer.write_i32(0);
-            writer.reserve::<i64>("ParamTypeOffset");
+            writer.write_i32(0)?;
+            writer.reserve::<i64>("ParamTypeOffset")?;
             writer.write_pattern(0x00, 0x14)?;
         } else {
             //padding isn't always accurate. Doesn't matter according to SFNext
@@ -240,26 +236,25 @@ impl IO for Param {
                 0x00 //null
             };
 
-            writer.write_shift_jis_fixed(&self.param_type, 0x20, padding);
+            writer.write_shift_jis_fixed(&self.param_type, 0x20, padding)?;
         }
-        writer.write_u8(if self.big_endian { 0xFF } else { 0x00 });
-        writer.write_u8(self.format_2d.bits());
-        writer.write_u8(self.format_2e.bits());
-        writer.write_u8(self.paramdef_format_version);
+        writer.write_u8(if self.big_endian { 0xFF } else { 0x00 })?;
+        writer.write_u8(self.format_2d.bits())?;
+        writer.write_u8(self.format_2e.bits())?;
+        writer.write_u8(self.paramdef_format_version)?;
         if int_offset {
-            writer.reserve::<u32>("DataStart");
-            writer.write_i32(0);
-            writer.write_i32(0);
-            writer.write_i32(0);
+            writer.reserve::<u32>("DataStart")?;
+            writer.write_i32(0)?;
+            writer.write_i32(0)?;
+            writer.write_i32(0)?;
         } else if long_offset {
-            writer.reserve::<i64>("DataStart");
-            writer.write_i64(0);
+            writer.reserve::<i64>("DataStart")?;
+            writer.write_i64(0)?;
         }
 
-        if !self.headerless_rows {
+        if !self.headerless_rows {      
             for (i, row) in self.rows.iter().enumerate() {
-                row.write_header(writer, self, i)
-                    ;
+                row.write_header(writer, self, i)?;
             }
         }
 
@@ -269,37 +264,35 @@ impl IO for Param {
         }
 
         if int_offset {
-            writer.fill::<u32>("DataStart", writer.position() as u32);
+            writer.fill::<u32>("DataStart", writer.position() as u32)?;
         } else if long_offset {
-            writer.fill::<i64>("DataStart", writer.position() as i64);
+            writer.fill::<i64>("DataStart", writer.position() as i64)?;
         } else {
-            writer.fill::<u16>("DataStart", writer.position() as u16);
+            writer.fill::<u16>("DataStart", writer.position() as u16)?;
         }
 
         for (i, row) in self.rows.iter().enumerate() {
-            row.write_cells(writer, self, i)
-                ;
+            row.write_cells(writer, self, i)?;
         }
 
-        writer.fill::<u32>("StringsOffset", writer.position() as u32);
+        writer.fill::<u32>("StringsOffset", writer.position() as u32)?;
 
         if f.contains(FormatFlags1::OFFSET_PARAM_TYPE) {
-            writer.fill::<i64>("ParamTypeOffset", writer.position() as i64);
-            writer.write_ascii(&self.param_type, true);
+            writer.fill::<i64>("ParamTypeOffset", writer.position() as i64)?;
+            writer.write_ascii(&self.param_type, true)?;
         }
 
         let mut string_offsets: HashMap<String, i64> = HashMap::new();
         string_offsets.insert(String::new(), writer.position() as i64);
 
         if !self.unnamed_rows && !self.headerless_rows {
-            writer.write_i16(0); // null string
+            writer.write_i16(0)?; // null string
             for (i, row) in self.rows.iter().enumerate() {
-                row.write_name(writer, self, i, &mut string_offsets)
-                    ;
+                row.write_name(writer, self, i, &mut string_offsets)?;
             }
 
             // DeS and BB sometimes (but not always) include some useless padding here - SFNext
-            writer.write_i16(0); // useless padding at the end
+            writer.write_i16(0)?; // useless padding at the end
         }
 
         Ok(())
@@ -317,7 +310,7 @@ impl Param {
         let data = self
             .row_reader
             .as_mut()
-            .ok_or_else(|| "Param has no row data to read")?;
+            .ok_or("Param has no row data to read")?;
         let mut reader = BinaryReader::new(data, true, false);
 
         for row in &mut self.rows {
@@ -415,7 +408,7 @@ impl Param {
         self.to_writer(&mut writer)?;
 
         let header = self.header
-            .ok_or_else(|| BinaryWriterError::custom("Entry has no BND4 entry header; cannot repack"))?;
+            .ok_or(BinaryWriterError::custom("Entry has no BND4 entry header; cannot repack"))?;
 
         Ok(BND4Entry {
             name: self.name.clone(),
@@ -433,7 +426,7 @@ impl BinderEntry for Param {
     }
 }
 
-impl<'a> std::fmt::Display for Param {
+impl std::fmt::Display for Param {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{} v{} [{}]", self.param_type, self.paramdef_data_version, self.rows.len())
     }
@@ -449,7 +442,7 @@ impl IO for ParamBND {
     fn from_reader(reader: &mut BinaryReader) -> Result<Self, BinaryReaderError> {
         let bnd = BND4::from_reader(reader)?;
         let entries: Vec<<Self as Binder>::Entry> = bnd.iter()
-            .map(|e| <Self as Binder>::Entry::from_entry(e))
+            .map(<Self as Binder>::Entry::from_entry)
             .collect::<Result<Vec<_>, _>>()?;
 
         Ok(Self {
@@ -482,15 +475,14 @@ impl Binder for ParamBND {
 
 #[cfg(test)]
 mod tests {
-    use crate::{dcx::CompressSettings, oodle::{init_oodle, OodleSettings}};
     use std::path::Path;
     use super::*;
 
     #[test]
     fn load_params() {
-        unsafe {init_oodle(Path::new("tests/oo2core_6_win64.dll"));}
+        unsafe { crate::oodle::init_oodle(Path::new("tests/oo2core_6_win64.dll")).unwrap(); }
 
-        let (mut fmg, dcx_type) = unsafe { ParamBND::read(Path::new("tests/gameparam.parambnd.dcx")).unwrap() };
+        let (mut fmg,_) = unsafe { ParamBND::read(Path::new("tests/gameparam.parambnd.dcx")).unwrap() };
 
         for p in fmg.iter_mut() {
             println!("{}", p.param_type)

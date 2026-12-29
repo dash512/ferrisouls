@@ -536,7 +536,7 @@ impl Dialog {
         writer.write_u8(0)?;
         writer.write_u8(self.unk10)?;
 
-        if let Some(mut unknown) = self.unknown.as_mut() {
+        if let Some(unknown) = self.unknown.as_mut() {
             unknown.to_writer(writer)?;
         }
         Ok(())
@@ -847,7 +847,7 @@ impl IO for TextUnknownA {
     fn to_writer(&mut self, writer: &mut BinaryWriter) -> Result<(), BinaryWriterError> {
         writer.write_i32(self.unk00)?;
         writer.write_i16(self.sub_unknown.is_some() as i16)?;
-        if let Some(mut sub) = self.sub_unknown.as_mut() {
+        if let Some(sub) = self.sub_unknown.as_mut() {
             sub.to_writer(writer)?;
         }
         Ok(())
@@ -1024,11 +1024,11 @@ impl TextBase {
             }
         }
 
-        if let Some(mut scroll) = self.scroll.as_mut() {
+        if let Some(scroll) = self.scroll.as_mut() {
             scroll.to_writer(writer)?;
         }
 
-        if let Some(mut unknown) = self.unknown.as_mut() {
+        if let Some(unknown) = self.unknown.as_mut() {
             unknown.to_writer(writer)?;
         }
         Ok(())
@@ -1037,7 +1037,7 @@ impl TextBase {
 
 
 /// Unknown.
-#[derive(Debug, Clone)]
+#[derive(Debug, Default, Clone)]
 pub struct ScriptCtrlDialog {
     pub unk00: i16,
     /// Always 0.
@@ -1053,12 +1053,6 @@ pub struct ScriptCtrlDialog {
     /// Always 0xFF, may be RGBA.
     pub unk0b: u8,
     pub unk0c: i32,
-}
-
-impl Default for ScriptCtrlDialog {
-    fn default() -> Self {
-        Self { unk00: 0, unk02: 0, unk04: 0, unk08: 0, unk09: 0, unk0a: 0, unk0b: 0, unk0c: 0 }
-    }
 }
 
 impl IO for ScriptCtrlDialog {

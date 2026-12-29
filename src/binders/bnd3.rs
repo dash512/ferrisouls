@@ -3,21 +3,20 @@
 use super::{BinderFlags, EntryFlags};
 use crate::binary::{IO, BinaryReader, BinaryWriter, misc::VariableUInt};
 use crate::binders::{Binder, BinderEntry};
-use crate::errors::{BinaryReaderError, BinaryWriterError, FerrisoulsError};
-
+use crate::errors::{BinaryReaderError, BinaryWriterError};
 
 #[derive(Debug, Clone)]
 pub struct BND3Header {
-    pub signature: [u8;8], // ascii encoded string
+    pub signature: [u8; 8], // version/timestamp as ascii
 
-    pub flags: BinderFlags,//u8
+    pub flags: BinderFlags, // u8
     pub bit_big_endian: bool,
     pub big_endian: bool,
 
     pub entry_count: i32,
     pub entry_headers_end: i32,
-    
-    pub unk2: u32, // b'\0'*4
+
+    pub unk2: u32, // 0, or 0x80000000 in some DeS files
 }
 
 impl IO for BND3Header {
@@ -28,64 +27,53 @@ impl IO for BND3Header {
             .try_into()
             .unwrap();
 
-        let bit_big_endian = reader.read_boolean()?;
-
         let raw_flags = reader.read_u8()?;
-
-        let flags = BinderFlags::from_byte(raw_flags, bit_big_endian);
-
         let big_endian = reader.read_boolean()?;
-
-        reader.assert(bit_big_endian)?;
-
+        let bit_big_endian = reader.read_boolean()?;
         reader.assert(b'\0')?;
 
+        let flags = BinderFlags::from_byte(raw_flags, bit_big_endian);
         reader.big_endian = big_endian || flags.contains(BinderFlags::IS_BIG_ENDIAN);
 
         let entry_count = reader.read_i32()?;
         let entry_headers_end = reader.read_i32()?;
 
-        let unk2 = reader.read_u32()?; // sometimes 0x80000000 in DeS, else always 0
-        reader.assert_bytes(b"\0\0\0\0")?; // reserved
+        let unk2 = reader.read_u32()?;
+        if unk2 != 0 && unk2 != 0x8000_0000 {
+            return Err(BinaryReaderError::invalid_data("Unexpected BND3 value at 0x18."));
+        }
+        reader.assert_bytes(b"\0\0\0\0")?;
 
-        //entry data:...
-
-        Ok(
-            Self {
-                signature,
-                flags,
-                bit_big_endian,
-                big_endian,
-                entry_count,
-                entry_headers_end,
-                unk2,
-            }
-        )
+        Ok(Self {
+            signature,
+            flags,
+            bit_big_endian,
+            big_endian,
+            entry_count,
+            entry_headers_end,
+            unk2,
+        })
     }
 
     fn to_writer(&mut self, writer: &mut BinaryWriter) -> Result<(), BinaryWriterError> {
         writer.big_endian = self.big_endian || self.flags.contains(BinderFlags::IS_BIG_ENDIAN);
 
         writer.write_bytes(b"BND3")?;
-
         writer.write_bytes(&self.signature)?;
 
         writer.write_u8(self.flags.to_byte(self.bit_big_endian))?;
-
         writer.write_boolean(self.big_endian)?;
         writer.write_boolean(self.bit_big_endian)?;
-
         writer.pad(1)?;
 
         writer.write_i32(self.entry_count)?;
-        writer.write_i32(self.entry_headers_end)?;
+        writer.reserve::<u32>("HeadersEnd".to_string())?;
 
         writer.write_u32(self.unk2)?;
         writer.pad(4)?;
 
         Ok(())
     }
-
 }
 
 
@@ -105,7 +93,7 @@ pub struct BND3EntryHeader {
 impl BND3EntryHeader {
     pub fn from_reader(reader: &mut BinaryReader, bndflags: BinderFlags, bit_big_endian: bool) -> Result<Self, BinaryReaderError> {
         let flags = EntryFlags::from_byte(reader.read_u8()?, bit_big_endian);
-        
+
         reader.assert_bytes(b"\0\0\0")?;
 
         let compressed_size = reader.read_u32()?;
@@ -119,7 +107,7 @@ impl BND3EntryHeader {
         let entry_id = if bndflags.has_ids() {
             Some(reader.read_i32()?)
         } else {
-            None // -1i32 in SFNext
+            None
         };
 
         let name_offset = if bndflags.has_names() {
@@ -131,79 +119,104 @@ impl BND3EntryHeader {
         let uncompressed_size = if bndflags.has_compression() {
             Some(reader.read_u32()?)
         } else {
-            None // -1i32 in SFNext
+            None
         };
 
-        Ok(
-            Self {
-                flags,
-                compressed_size,
-                data_offset,
-                entry_id,
-                name_offset,
-                uncompressed_size
-            }
-        )
+        Ok(Self {
+            flags,
+            compressed_size,
+            data_offset,
+            entry_id,
+            name_offset,
+            uncompressed_size,
+        })
     }
 
-    pub fn to_writer(&self, writer: &mut BinaryWriter, parent: &BND3Header) -> Result<(), BinaryWriterError> {
-        writer.write_u8(self.flags.to_byte(parent.bit_big_endian))?;
-
+    ///Sizes and offsets are reserved here and filled in by `BND3Entry::write_data`.
+    pub fn to_writer(&self, writer: &mut BinaryWriter, format: BinderFlags, bit_big_endian: bool, index: usize) -> Result<(), BinaryWriterError> {
+        writer.write_u8(self.flags.to_byte(bit_big_endian))?;
         writer.pad(3)?;
 
-        writer.write_u32(self.compressed_size)?;
+        writer.reserve::<u32>(format!("FileCompressedSize{}", index))?;
 
-        match self.data_offset {
-            VariableUInt::ULong(value)
-                if parent.flags.has_long_offsets() =>
-            {
-                writer.write_u64(value)?;
-            }
-
-            VariableUInt::UInt(value)
-                if !parent.flags.has_long_offsets() =>
-            {
-                writer.write_u32(value)?;
-            }
-
-            _ => return Err(BinaryWriterError::invalid_data("Invalid data offset width for BND3 format."))
+        if format.has_long_offsets() {
+            writer.reserve::<u64>(format!("FileDataOffset{}", index))?;
+        } else {
+            writer.reserve::<u32>(format!("FileDataOffset{}", index))?;
         }
 
-        if parent.flags.has_ids() {
-            let entry_id = self.entry_id.ok_or_else(|| {
-                BinaryWriterError::invalid_data("BND3 entry requires an entry ID.")
-            })?;
-
-            writer.write_i32(entry_id)?;
+        if format.has_ids() {
+            writer.write_i32(self.entry_id.ok_or(format!("BND3 entry {} requires an ID.", index))?)?;
         }
 
-        if parent.flags.has_names() {
-            let offset = self.name_offset.ok_or_else(|| {
-                BinaryWriterError::invalid_data("BND3 entry requires a name offset.")
-            })?;
-
-            writer.write_u32(offset)?;
+        if format.has_names() {
+            writer.reserve::<u32>(format!("FileNameOffset{}", index))?;
         }
 
-        if parent.flags.has_compression() {
-            let offset = self.uncompressed_size.ok_or_else(|| {
-                BinaryWriterError::invalid_data("BND3 entry requires uncompressed size.")
-            })?;
-
-            writer.write_u32(offset)?;
+        if format.has_compression() {
+            writer.reserve::<u32>(format!("FileUncompressedSize{}", index))?;
         }
 
         Ok(())
     }
-
 }
-
 
 
 #[derive(Debug, Clone)]
 pub struct BND3Entry {
     pub header: BND3EntryHeader,
-    pub data: Vec<u8>
+    pub name: Option<String>,
+    pub data: Vec<u8>,
+}
+
+impl BND3Entry {
+    pub fn from_reader(reader: &mut BinaryReader, flags: BinderFlags, bit_big_endian: bool) -> Result<Self, BinaryReaderError> {
+        let header = BND3EntryHeader::from_reader(reader, flags, bit_big_endian)?;
+
+        let name = match header.name_offset {
+            Some(offset) => {
+                Some(reader.get_shift_jis(offset as u64)?)
+            }
+            None => None,
+        };
+
+        let data = reader.read_at(header.data_offset.as_u64(), header.compressed_size as usize)?;
+
+        Ok(Self { header, name, data })
+    }
+
+    fn write_data(&self, writer: &mut BinaryWriter, flags: BinderFlags, index: usize) -> Result<(), BinaryWriterError> {
+        let too_large = || BinaryWriterError::invalid_data("BND3 value exceeds its field width.");
+
+        if !self.data.is_empty() {
+            writer.pad_align(0x10)?;
+        }
+
+        let data_offset = writer.position();
+        let compressed_size = u32::try_from(self.data.len()).map_err(|_| too_large())?;
+
+        writer.fill::<u32>(format!("FileCompressedSize{}", index), compressed_size)?;
+
+        if flags.has_compression() {
+            // A compressed entry keeps the size it was read with.
+            let size = match self.header.uncompressed_size {
+                Some(size) if self.header.flags.is_compressed() => size,
+                _ => compressed_size,
+            };
+            writer.fill::<u32>(format!("FileUncompressedSize{}", index), size)?;
+        }
+
+        if flags.has_long_offsets() {
+            writer.fill::<u64>(format!("FileDataOffset{}", index), data_offset)?;
+        } else {
+            let offset = u32::try_from(data_offset).map_err(|_| too_large())?;
+            writer.fill::<u32>(format!("FileDataOffset{}", index), offset)?;
+        }
+
+        writer.write_bytes(&self.data)?;
+
+        Ok(())
+    }
 }
 
 impl BinderEntry for BND3Entry {
@@ -213,7 +226,6 @@ impl BinderEntry for BND3Entry {
         &self.header.entry_id
     }
 }
-
 
 
 #[derive(Debug, Clone)]
@@ -230,62 +242,49 @@ impl IO for BND3 {
             return Err(BinaryReaderError::invalid_data("Invalid BND3 entry count."));
         }
 
-        let mut entries = Vec::with_capacity(header.entry_count as usize);
+        let mut entries = Vec::with_capacity((header.entry_count as usize).min(0x10000));
 
         for _ in 0..header.entry_count {
-            let entry_header = BND3EntryHeader::from_reader(reader, header.flags, header.bit_big_endian)?;
-
-            let data_offset = match entry_header.data_offset {
-                VariableUInt::ULong(value) => value,
-                VariableUInt::UInt(value) => value as u64,
-                _=> {return Err(BinaryReaderError::invalid_data("Data offset should be u32 or u64."));}
-            };
-
-            reader.step_in(data_offset)?;
-            let data = reader.read_bytes(entry_header.compressed_size as usize)?;
-            reader.step_out()?;
-
-            entries.push(BND3Entry {header: entry_header, data});
+            entries.push(BND3Entry::from_reader(reader, header.flags, header.bit_big_endian)?);
         }
 
-        Ok(
-            Self {
-                header,
-                entries,
-            }
-        )
+        Ok(Self { header, entries })
     }
 
     fn to_writer(&mut self, writer: &mut BinaryWriter) -> Result<(), BinaryWriterError> {
-        writer.big_endian = self.header.big_endian;
+        let flags = self.header.flags;
 
-        self.header.entry_count = self.entries.len() as i32;
-        self.header.entry_headers_end = 0;
+        self.header.entry_count = i32::try_from(self.entries.len())
+            .map_err(|_| BinaryWriterError::invalid_data("Too many BND3 entries."))?;
 
         self.header.to_writer(writer)?;
 
-        let header_start = writer.position();
-
-        for entry in self.entries.iter_mut() {
-            entry.header.compressed_size = entry.data.len() as u32;
-            entry.header.to_writer(writer, &self.header)?;
+        for (index, entry) in self.entries.iter().enumerate() {
+            entry.header.to_writer(writer, flags, self.header.bit_big_endian, index)?;
         }
 
-        for entry in self.entries.iter_mut() {
-            if self.header.flags.has_names() {
-                // Name offsets are expected to already be populated by the caller.
+        if flags.has_names() {
+            for (index, entry) in self.entries.iter().enumerate() {
+                let name = entry.name.as_deref()
+                    .ok_or(format!("BND3 entry {} requires a name.", index))?;
+                writer.fill::<u32>(format!("FileNameOffset{}", index), writer.position() as u32)?;
+                writer.write_shift_jis(name, true)?;
             }
         }
 
-        if self.header.entry_headers_end != 0 {
-            self.header.entry_headers_end = writer.position() as i32;
-        }
+        let headers_end = if self.header.entry_headers_end > 0 {
+            writer.position() as u32
+        } else {
+            0
+        };
+        writer.fill::<u32>("HeadersEnd", headers_end)?;
 
-        let _ = header_start;
+        for (index, entry) in self.entries.iter().enumerate() {
+            entry.write_data(writer, flags, index)?;
+        }
 
         Ok(())
     }
-
 }
 
 impl Binder for BND3 {
@@ -293,5 +292,18 @@ impl Binder for BND3 {
 
     fn entries(&self) -> &Vec<Self::Entry> { &self.entries }
     fn entries_mut(&mut self) -> &mut Vec<Self::Entry> { &mut self.entries }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use super::*;
+
+    #[test]
+    fn bnd3() {
+        let bnd = BND3::from_file(Path::new("tests/ds1/DbgFont_DX9.shaderbnd")).unwrap();
+        println!("{:?}", bnd)
+    }
 }
 

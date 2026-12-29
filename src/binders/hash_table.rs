@@ -1,14 +1,14 @@
 //! Hash tables used in certain Binders.
 
-use crate::errors::{BinaryReaderError, BinaryWriterError, FerrisoulsError};
+use crate::errors::{BinaryReaderError, BinaryWriterError};
 use crate::binary::{BinaryReader, BinaryWriter, IO};
 
 use primes::is_prime;
 
 ///Unused in I/O
 pub struct HashTableHeader {
-    hashes_offset: u64,
-    group_count: u32,
+    _hashes_offset: u64,
+    _group_count: u32,
     _unk3: u32 // 0x00080810
 }
 
@@ -120,7 +120,7 @@ impl IO for BinderHashTable {
             writer.write_i32(group.index)?;
         }
 
-        writer.fill::<u64>("HashesOffset".to_string(), writer.position())?;
+        writer.fill::<u64>("HashesOffset", writer.position())?;
 
         for path_hash in &self.hashes {
             writer.write_u32(path_hash.hash)?;
@@ -146,7 +146,7 @@ impl BinderHashTable {
             let group = (hash % group_count as u32) as usize;
 
             buckets[group].push(BinderPathHash {
-                hash: hash as u32,
+                hash,
                 entry_index: index as i32,
             });
         }
@@ -222,6 +222,6 @@ mod tests {
 
     #[test]
     fn test_hash_path() {
-        assert_eq!(hash_path(&"path/to/your/asset"), 8178);
+        assert_eq!(hash_path("path/to/your/asset"), 8178);
     }
 }

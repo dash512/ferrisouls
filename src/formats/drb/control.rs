@@ -91,7 +91,7 @@ impl Control {
         let type_name = reader.get_utf16(str_start + type_offset as u64)?;
 
         let ctrl_type = ControlType::from_string(&type_name)
-            .ok_or_else(|| format!("Unknown control type: {}", type_name))?;
+            .ok_or(format!("Unknown control type: {}", type_name))?;
 
         reader.step_in(ctpr_start + ctpr_offset as u64)?;
         let body = ControlBody::from_reader(reader, ctrl_type)?;

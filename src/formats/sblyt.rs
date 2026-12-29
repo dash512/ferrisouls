@@ -19,26 +19,23 @@
 //! 
 //! ```
 //! <TextureAtlas imagePath="Icons_A.png">
-//!	    <SubTexture name="Icon_1.png" x="520" y="520" width="126" height="126" half="1"/>
-//!	    <SubTexture name="Icon_2.png" x="1040" y="910" width="126" height="126" half="1"/>
-//!	    <SubTexture name="Icon_3.png" x="1040" y="780" width="126" height="126" half="1"/>
+//!     <SubTexture name="Icon_1.png" x="520" y="520" width="126" height="126" half="1"/>
+//!     <SubTexture name="Icon_2.png" x="1040" y="910" width="126" height="126" half="1"/>
+//!     <SubTexture name="Icon_3.png" x="1040" y="780" width="126" height="126" half="1"/>
 //!     ...
 //! </TextureAtlas>
 //! ```
 //! 
 //! The game can then slice up the Atlas into a bunch of icons (subtextures) using the information defined in the layout.
 
-use std::ffi::OsStr;
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
-use std::fmt::Write;
 
 use crate::binary::{BinaryReader, BinaryWriter, IO};
 use crate::binders::bnd4::{BND4, BND4Entry, BND4EntryHeader, BND4Header};
 use crate::binders::{Binder, BinderEntry};
-use crate::dcx::DCXType;
-use crate::errors::{BinaryReaderError, BinaryWriterError, FerrisoulsError};
+use crate::errors::{BinaryReaderError, BinaryWriterError};
 use crate::games::Game;
 
 use roxmltree::{Document, Node};
@@ -97,7 +94,7 @@ impl Subtexture {
                 height,
                 original_width,
                 original_height,
-                flag_half: flag_half
+                flag_half
             }
         )
     }
@@ -182,7 +179,7 @@ impl Layout {
 
     pub fn from_bytes(name: Option<String>, header: BND4EntryHeader, data: &[u8]) -> Result<Self, BinaryReaderError> {
         let raw_xml = str::from_utf8(data)?;
-        let doc = Document::parse(&raw_xml)?;
+        let doc = Document::parse(raw_xml)?;
         let root = doc.root_element();
 
         if !root.has_tag_name("TextureAtlas") {
@@ -190,7 +187,7 @@ impl Layout {
         }
 
         let image_path = root.attribute("imagePath")
-            .ok_or_else(|| "TextureAtlas doesn't contain an imagePath.")?
+            .ok_or("TextureAtlas doesn't contain an imagePath.")?
             .to_string();
 
         let subs = root.children()
@@ -200,9 +197,7 @@ impl Layout {
 
         match root.attribute("width") {
             Some(w) => {
-                let width = root.attribute("width")
-                    .map(|w|w.trim().parse::<u16>().unwrap())
-                    .unwrap_or_default();
+                let width = w.trim().parse::<u16>().unwrap_or_default();
                 let height = root.attribute("height")
                     .map(|w|w.trim().parse::<u16>().unwrap())
                     .unwrap_or_default();
@@ -234,7 +229,7 @@ impl Layout {
     }
 
     pub fn from_file(path: &Path) -> Result<Self, BinaryReaderError> {
-        let filename = path.file_name().and_then(|s| s.to_str()).and_then(|s| Some(s.to_string()));
+        let filename = path.file_name().and_then(|s| s.to_str()).map(|s| s.to_string());
 
         let mut file = File::open(path)?;
 
@@ -249,7 +244,7 @@ impl Layout {
     }
 
     pub fn from_entry(entry: &BND4Entry) -> Result<Self, BinaryReaderError> {
-        Self::from_bytes(entry.name.clone(), entry.header.clone(), &entry.data)
+        Self::from_bytes(entry.name.clone(), entry.header, &entry.data)
     }
 
     ///Recompiles self as xml data and returns a `BND4Entry`.
@@ -274,7 +269,7 @@ impl Layout {
         let xml = w.end_document();
 
         Ok(BND4Entry {
-            header: self._header.clone(),
+            header: self._header,
             name: Some(self.name.clone()),
             data: xml.into_bytes(),
         })
@@ -311,7 +306,7 @@ impl IO for LayoutBinder {
     fn from_reader(reader: &mut BinaryReader) -> Result<Self, BinaryReaderError> {
         let bnd = BND4::from_reader(reader)?;
         let entries: Vec<<Self as Binder>::Entry> = bnd.iter()
-            .map(|e| <Self as Binder>::Entry::from_entry(e))
+            .map(<Self as Binder>::Entry::from_entry)
             .collect::<Result<Vec<_>, _>>()?;
 
         Ok(Self {
@@ -335,10 +330,10 @@ impl IO for LayoutBinder {
 
 impl std::fmt::Display for LayoutBinder {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "LayoutBinder {{\n");
+        let _=writeln!(f, "LayoutBinder {{");
         for l in self.entries.iter() {
-            write!(f, "    ");
-            l.fmt(f);
+            let _=write!(f, "    ");
+            let _=l.fmt(f);
         }
         write!(f, "}}")
     }
@@ -375,13 +370,13 @@ pub fn get_image_path(game: Game, name: &str, resolution: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::{dcx::{self, CompressSettings}, oodle::OodleSettings};
+    use crate::{dcx::CompressSettings, oodle::OodleSettings};
     use super::*;
 
     #[test]
     #[ignore = "writes files"]
     fn full_layout_test() {
-        unsafe { crate::oodle::auto_oodle() };
+        unsafe { crate::oodle::auto_oodle().unwrap() };
 
         let (mut lyts, _) = unsafe { LayoutBinder::read(Path::new("tests/01_common.sblytbnd.dcx")).unwrap() };
 

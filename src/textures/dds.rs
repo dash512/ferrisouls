@@ -1,19 +1,13 @@
 //! This module handles any DDS files, primarily used from TPF textures. It parses the headers and then passes
 //! the bytes straight through to a vector without any processing.
 
-use std::fs::File;
-use std::path::Path;
-use std::{io, error::Error, ops::BitOrAssign};
-use std::io::{Error as IOError, ErrorKind, Read, Write};
 use bitflags::bitflags;
 pub use other_enums::*;
 use crate::binary::{BinaryReader, BinaryWriter, IO};
 use crate::dcx::DCXType;
-use crate::errors::{BinaryReaderError, BinaryWriterError, DCXError, FerrisoulsError};
-use crate::textures::swizzling::FormatLayout;
+use crate::errors::{BinaryReaderError, BinaryWriterError, FerrisoulsError};
 use crate::textures::dxgi::DxgiFormat;
-use crate::textures::image::{self, Bc, ImageFormat, RgbaImage};
-
+use crate::textures::image::{self, ImageFormat, RgbaImage};
 
 
 mod other_enums {
@@ -178,7 +172,7 @@ impl DDSPixelFormat {
     pub fn from_fourcc_tpf_format(fourcc: [u8; 4], tpf_format: u8) -> Result<Self, &'static str> {
         let mut pixelformat: DDSPixelFormat = Self {
             size: 32,
-            fourcc: fourcc,
+            fourcc,
             ..Default::default()
         };
 
@@ -499,6 +493,7 @@ impl std::fmt::Debug for DDSHeader {
 }
 
 
+#[derive(Default, Clone)]
 pub struct DDS {
     pub header: DDSHeader,
     pub dx10_header: Option<DX10Header>,
@@ -507,15 +502,8 @@ pub struct DDS {
 }
 
 impl DDS {
-    pub fn new() -> Self {
-        Self {
-            header: DDSHeader::default(),
-            dx10_header: None,
-            data: Vec::<u8>::new(),
-            dcx_type: DCXType::Unknown
-        }
-    }
-
+    pub fn new() -> Self { Self::default() }
+    
     pub fn data_offset(&self) -> usize {
         if self.header.pixelformat.fourcc == *b"DX10" { 0x94 } else { 0x80 }
     }
@@ -559,7 +547,7 @@ impl DDS {
 
         Ok(Self {
             header,
-            dx10_header: dx10_header,
+            dx10_header,
             data: Vec::<u8>::new(),
             dcx_type: DCXType::Null
         })
@@ -568,10 +556,7 @@ impl DDS {
 
     pub fn write_headers(&mut self, writer: &mut BinaryWriter) -> Result<(), BinaryWriterError> {
         self.header.to_writer(writer)?;
-        match self.dx10_header.as_mut() {
-            Some(mut h) => h.to_writer(writer)?,
-            None => {}
-        }
+        if let Some(h) = self.dx10_header.as_mut() { h.to_writer(writer)? }
         Ok(())
     }
 
@@ -583,7 +568,7 @@ impl DDS {
     }
 
     pub fn to_image(&self) -> Result<RgbaImage, FerrisoulsError> {
-        Ok(RgbaImage::from_dds(&self)?)
+        Ok(RgbaImage::from_dds(self)?)
     }
 
     pub fn to(&self, format: ImageFormat) -> Result<Vec<u8>, FerrisoulsError> {
@@ -622,7 +607,7 @@ impl std::fmt::Display for DDS {
 
 impl std::fmt::Debug for DDS {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} ", self); // display first
+        let _ = write!(f, "{} ", self); // display first
         write!(f, "{{\n     DX10: {}\n     Flags: {:?}\n     FourCC: {:?}\n     CAPS: {:?}\n     CAPS2: {:?}\n}}",
             self.dx10_header.is_some(), self.header.flags, self.header.pixelformat.fourcc, self.header.caps1, self.header.caps2
         )

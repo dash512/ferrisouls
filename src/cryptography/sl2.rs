@@ -2,13 +2,11 @@
 //! 
 //! Basic logic adapted from [SoulsFormatsNEXT](https://github.com/soulsmods/SoulsFormatsNEXT/blob/master/SoulsFormats/Utilities/Cryptography/SL2Decryptor.cs) 
 
-use std::{fs::File, path::Path};
-use std::io::Read;
+use std::path::Path;
 use rand::{self, Rng};
 use md5::{Digest, Md5};
-use cipher::{block_padding::{NoPadding, Pkcs7}, BlockModeDecrypt, BlockModeEncrypt, KeyIvInit};
+use cipher::{block_padding::NoPadding, BlockModeDecrypt, BlockModeEncrypt, KeyIvInit};
 
-use crate::binary::IO;
 use crate::errors::BinaryReaderError;
 use crate::games::Game;
 
@@ -30,7 +28,7 @@ pub fn decrypt(encrypted: &[u8], key: &[u8; 16]) -> Result<Vec<u8>, BinaryReader
 
     let ciphertext = &encrypted[32..];
 
-    if ciphertext.len() % 16 != 0 {
+    if !ciphertext.len().is_multiple_of(16) {
         return Err("ciphertext length is not a multiple of AES block size".into());
     }
 
@@ -45,10 +43,7 @@ pub fn decrypt(encrypted: &[u8], key: &[u8; 16]) -> Result<Vec<u8>, BinaryReader
 }
 
 pub fn decrypt_from(path: &Path, game: Game) -> Result<Vec<u8>, BinaryReaderError> {
-    let mut buffer = Vec::<u8>::new();
-    let mut file = File::open(path)?;
-
-    file.read_to_end(&mut buffer);
+    let buffer = std::fs::read(path)?;
 
     let key = game.sl2_key;
 
@@ -62,7 +57,7 @@ pub fn decrypt_from(path: &Path, game: Game) -> Result<Vec<u8>, BinaryReaderErro
 ///
 /// The resulting format is: [[16 bytes MD5]][[16 bytes IV]][[AES-CBC ciphertext]]
 pub fn encrypt(decrypted: &[u8], key: &[u8; 16]) -> Result<Vec<u8>, String> {
-    if decrypted.len() % 16 != 0 {
+    if !decrypted.len().is_multiple_of(16) {
         return Err("plaintext length must be a multiple of AES block size when using NoPadding".to_string());
     }
 

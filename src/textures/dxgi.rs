@@ -7,6 +7,9 @@
 //! [Block Compression Info](https://learn.microsoft.com/en-us/windows/win32/direct3d11/texture-block-compression-in-direct3d-11)
 //! 
 //! [More About BCn Formats](https://www.reedbeta.com/blog/understanding-bcn-texture-compression-formats)
+//! 
+//! ## Notes:
+//! - Don't trust `bits_per_texel` for ATSC.
 
 use crate::errors::FerrisoulsError::{self, FormatNotFound};
 
@@ -36,7 +39,7 @@ pub enum FormatInfo {
 
 impl FormatInfo {
     ///Returns tuple of `(bits_per_texel, bytes_per_block, texels_per_block)`.
-    pub fn to_tuple(&self) -> Result<(u8, u8, u8), &str> {
+    pub fn to_tuple(&self) -> Result<(u8, u8, u8), &'static str> {
         match self {
             Self::Linear{bits_per_texel, bytes_per_texel} => {
                 Ok((*bits_per_texel, *bytes_per_texel, 1))
@@ -63,17 +66,19 @@ impl FormatInfo {
         }
     }
 
-    ///Output size in bytes for the padded block grid, overflow-checked.
     pub fn linear_size(&self, width: u32, height: u32) -> Option<usize> {
-        let (bpb, bw, bh) = match self {
-            Self::BlockCompressed {bytes_per_block, block_width, block_height,..} => 
-                (*bytes_per_block as u32, *block_width as u32, *block_height as u32),
-            _=> { return None }
+        let Self::BlockCompressed { bytes_per_block, block_width, block_height, .. } = *self else {
+            return None;
         };
+        let sx = width.div_ceil(block_width.into()) as usize;
+        let sy = height.div_ceil(block_height.into()) as usize;
+        sx.checked_mul(sy)?.checked_mul(bytes_per_block.into())
+    }
 
-        let sx = (width / bw) as usize;
-        let sy = (height / bw) as usize;
-        sx.checked_mul(sy)?.checked_mul(bpb as usize)
+    ///Unrounded bits per texel. `None` for planar formats.
+    pub fn exact_bpt(&self) -> Option<f32> {
+        let (_, bytes, texels) = self.to_tuple().ok()?;
+        Some(f32::from(bytes) * 8.0 / f32::from(texels))
     }
 }
 
@@ -1810,6 +1815,36 @@ impl DxgiFormat {
         },
     };
 
+    //included for completeness:
+
+    pub const P208: DxgiFormat = DxgiFormat {
+        name: "P208",
+        value: 130,
+        description: "Planar YUV 4:2:2 video resource format.",
+        info: FormatInfo::Planar,
+    };
+
+    pub const V208: DxgiFormat = DxgiFormat {
+        name: "V208",
+        value: 131,
+        description: "Planar YUV 4:4:0 video resource format.",
+        info: FormatInfo::Planar,
+    };
+
+    pub const V408: DxgiFormat = DxgiFormat {
+        name: "V408",
+        value: 132,
+        description: "Planar YUV 4:4:4 video resource format.",
+        info: FormatInfo::Planar,
+    };
+
+    pub const A4B4G4R4_UNORM: DxgiFormat = DxgiFormat {
+        name: "A4B4G4R4_UNORM",
+        value: 191,
+        description: "A four-component, 16-bit unsigned-normalized-integer format.",
+        info: FormatInfo::Linear { bits_per_texel: 16, bytes_per_texel: 2 },
+    };
+
     //-.-..-.-.-.-.-.-.-.-.-.--.-.-.-.-.-.-.-.-..--.-.-.-.-.-.-.-.-.-.-.-
     // Type def end
     //-.-..-.-.-.-.-.-.-.-.-.--.-.-.-.-.-.-.-.-..--.-.-.-.-.-.-.-.-.-.-.-
@@ -1931,6 +1966,10 @@ impl DxgiFormat {
         Self::P8,
         Self::A8P8,
         Self::B4G4R4A4_UNORM,
+        Self::P010,
+        Self::P016,
+        Self::P208,
+        Self::A4B4G4R4_UNORM,
     ];
 
 
@@ -1953,7 +1992,7 @@ impl DxgiFormat {
     pub fn from_id(id: u8) -> Result<DxgiFormat, FerrisoulsError> {
         for format in Self::DXGI_FORMATS.iter() {
             if id == format.id() {
-                return Ok(format.clone());
+                return Ok(*format);
             }
         }
         Err(FormatNotFound)
@@ -1962,7 +2001,7 @@ impl DxgiFormat {
     pub fn from_name(name: &str) -> Result<DxgiFormat, FerrisoulsError> {
         for format in Self::DXGI_FORMATS.iter() {
             if name == format.name {
-                return Ok(format.clone());
+                return Ok(*format);
             }
         }
         Err(FormatNotFound)
@@ -2022,8 +2061,8 @@ impl DxgiFormat {
     }
 
     /// Get four-cc from internal enum value.
-    pub fn fourcc(id: u8) -> Option<&'static str> {
-        Some(match id {
+    pub fn fourcc(internal_id: u8) -> Option<&'static str> {
+        Some(match internal_id {
             0 | 1 | 25 | 29 | 108 | 109 => "DXT1",
             3 => "DXT3",
             5 | 23 | 33 | 110 => "DXT5",
@@ -2042,7 +2081,7 @@ impl DxgiFormat {
             "DXT1" | "DXT2" => DxgiFormat::BC1_UNORM,
             "DXT3" => DxgiFormat::BC2_UNORM,
             "DXT4" | "DXT5" => DxgiFormat::BC3_UNORM,
-            "ATI1" => DxgiFormat::BC4_UNORM,
+            "ATI1" | "BC4U" => DxgiFormat::BC4_UNORM,
             "BC4S" => DxgiFormat::BC4_SNORM,
             "ATI2" | "BC5U" => DxgiFormat::BC5_UNORM,
             "BC5S" => DxgiFormat::BC5_SNORM,
@@ -2056,32 +2095,34 @@ impl DxgiFormat {
             "r\0\0\0" => DxgiFormat::R32_FLOAT,            // 114
             "s\0\0\0" => DxgiFormat::R32G32_FLOAT,          // 115
             "t\0\0\0" => DxgiFormat::R32G32B32A32_FLOAT,   // 116
+            //included cuz why not
+            "YUY2" => DxgiFormat::YUY2,
             _ => { return None; }
         })
     }
 
     /// Returns true if given format needs a DX10 header
-    pub fn needs_dx10(id: u8) -> bool {
+    pub fn needs_dx10(dxgi_id: u8) -> bool {
         matches!(
-            id,
+            dxgi_id,
             29 | 65 | 72 | 75 | 78 | 86 | 91 | 93 | 94 | 95 | 96 | 97 | 98 | 99
             // SFNext adds these for Duskbloods ?
             | 10 | 11 | 12 | 13 | 14
         )
     }
 
-    ///Returns self bits per block. This info is available in `self.info()` but it can be useful to check quickly.
+    ///Returns self bytes per block. This info is available in `self.info()` but it can be useful to check quickly.
     pub fn compressed_bpb(id: u8) -> Option<u8> {
         match id {
             0 | 1 | 24 | 25 | 29 | 103 | 108 | 109 => Some(8),
-            3 | 5 | 23 | 33 | 36 | 100 | 102 | 103 | 104 | 106 | 107 | 110 | 112 | 113 | 115 => Some(16),
+            3 | 5 | 23 | 33 | 36 | 37 | 38 | 100 | 102 | 104 | 106 | 107 | 110 | 112 | 113 | 115 => Some(16),
             _=> None
         }   
     }
 
     ///Returns self bytes per pixel. This info is available in `self.info()` but it can be useful to check quickly.
-    pub fn uncompressed_bpp(id: u8) -> Option<u8> {
-        match id {
+    pub fn uncompressed_bpp(internal_id: u8) -> Option<u8> {
+        match internal_id {
             16 | 26 => Some(1),
             6 => Some(2),
             22 => Some(8),
@@ -2182,8 +2223,10 @@ impl DxgiFormat {
 
     /// The ASTC format for a standard Vulkan ASTC `VkFormat`.
     pub fn from_vulkan(vk_format: u32) -> Option<DxgiFormat> {
-        //157 is `VK_FORMAT_ASTC_4x4_UNORM_BLOCK`. The Vulkan ASTC formats follow it in (UNORM, SRGB) pairs per footprint.
-        let index = vk_format.checked_sub(157)? as usize;
+        if !(157..=184).contains(&vk_format) {
+            return None;
+        }
+        let index = (vk_format - 157) as usize;
         Self::ASTC_FORMATS.get((index >> 1) * 3 + 1 + (index & 1)).copied()
     }
 
@@ -2216,30 +2259,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_id_get_works() -> Result<(), FerrisoulsError> {
-        let format = DxgiFormat::from_id(71)?;
+    fn test_id_get_works() {
+        let format = DxgiFormat::from_id(71).unwrap();
         assert_eq!(format, DxgiFormat::BC1_UNORM);
-        return Ok(());
     }
 
     #[test]
-    fn test_from_tpftexture_and_properties() -> Result<(), FerrisoulsError> {
+    fn test_from_tpftexture_and_properties() {
         let format = DxgiFormat::from_internal(106);
         assert_eq!(format.id(), 98);
         assert_eq!(format.name(), "BC7_UNORM");
         assert_eq!(format.info(), FormatInfo::BlockCompressed { bits_per_texel: 8, bytes_per_block: 16, block_width: 4, block_height: 4 });
-        return Ok(());
-    }
-
-    #[test]
-    fn e() {
-        for i in 0..120 {
-            let r = DxgiFormat::from_internal(i);
-            match r {
-                DxgiFormat::UNKNOWN => {continue;},
-                d  => println!("{} => {}", i, d.id()),
-            }
-        }
     }
 
     #[test]

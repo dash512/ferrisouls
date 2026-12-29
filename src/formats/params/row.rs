@@ -5,10 +5,10 @@ use std::rc::Rc;
 
 use crate::binary::{BinaryReader, BinaryWriter};
 use crate::errors::{BinaryReaderError, FerrisoulsError};
-use crate::formats::param::param::{FormatFlags1, FormatFlags2, Param};
-use crate::formats::param::cell::{Cell, CellValue};
-use crate::formats::param::util;
-use crate::formats::param::paramdef::{DefType, Paramdef};
+use crate::formats::params::param::{FormatFlags1, FormatFlags2, Param};
+use crate::formats::params::cell::{Cell, CellValue};
+use crate::formats::params::util;
+use crate::formats::params::paramdef::{DefType, Paramdef};
 
 /// One row in a param file.
 #[derive(Debug)]
@@ -91,7 +91,7 @@ impl Row {
 
         self.def = Some(paramdef.clone());
 
-        reader.set_position(self.data_offset as u64);
+        reader.set_position(self.data_offset as u64)?;
         let mut cells: Vec<Option<Cell>> = (0..paramdef.fields.len()).map(|_| None).collect();
 
         let mut bit_offset: i32 = -1;
@@ -110,8 +110,8 @@ impl Row {
             Ok(())
         };
 
-        for i in 0..paramdef.fields.len() {
-            let field = &paramdef.fields[i];
+        for (idx, cell) in cells.iter_mut().enumerate().take(paramdef.fields.len()) {
+            let field = &paramdef.fields[idx];
 
             // For version aware PARAMDEFs, skip fields that don't exist in the specified version
             if paramdef.version_aware && !field.is_valid_for_regulation_version(regulation_version) {
@@ -216,7 +216,7 @@ impl Row {
                 }
             };
 
-            cells[i] = Some(Cell::new(field.clone(), value)?);
+            *cell = Some(Cell::new(field.clone(), value)?);
         }
 
         check_orphaned_bits(bit_offset, bit_value, reader.position() as i64)?;
@@ -226,20 +226,20 @@ impl Row {
 
     pub fn write_header(&self, writer: &mut BinaryWriter, parent: &Param, i: usize) -> Result<(), FerrisoulsError> {
         if parent.format_2d.contains(FormatFlags1::LONG_DATA_OFFSET) {
-            writer.write_i32(self.id);
-            writer.write_i32(0);
-            writer.reserve::<i64>(&format!("RowOffset{i}"));
+            writer.write_i32(self.id)?;
+            writer.write_i32(0)?;
+            writer.reserve::<i64>(&format!("RowOffset{i}"))?;
 
             // Likely won't be nameless at this point anyways
             if !parent.unnamed_rows {
-                writer.reserve::<i64>(&format!("NameOffset{i}"));
+                writer.reserve::<i64>(&format!("NameOffset{i}"))?;
             }
         } else {
-            writer.write_i32(self.id);
-            writer.reserve::<u32>(&format!("RowOffset{i}"));
+            writer.write_i32(self.id)?;
+            writer.reserve::<u32>(&format!("RowOffset{i}"))?;
 
             if !parent.unnamed_rows {
-                writer.reserve::<u32>(&format!("NameOffset{i}"));
+                writer.reserve::<u32>(&format!("NameOffset{i}"))?;
             }
         }
         Ok(())
@@ -248,9 +248,9 @@ impl Row {
     pub fn write_cells(&self, writer: &mut BinaryWriter, parent: &Param, index: usize) -> Result<(), FerrisoulsError> {
         if !parent.headerless_rows {
             if parent.format_2d.contains(FormatFlags1::LONG_DATA_OFFSET) {
-                writer.fill(&format!("RowOffset{index}"), writer.position());
+                writer.fill(format!("RowOffset{index}"), writer.position())?;
             } else {
-                writer.fill(&format!("RowOffset{index}"), writer.position() as u32);
+                writer.fill(format!("RowOffset{index}"), writer.position() as u32)?;
             }
         }
 
@@ -351,17 +351,17 @@ impl Row {
         if name_offset == 0 {
             name_offset = writer.position() as i64;
             if parent.format_2e.contains(FormatFlags2::UNICODE_ROW_NAMES) {
-                writer.write_utf16(name, true);
+                writer.write_utf16(name, true)?;
             } else {
-                writer.write_shift_jis(name, true);
+                writer.write_shift_jis(name, true)?;
             }
             string_offsets.insert(name.to_string(), name_offset);
         }
 
         if parent.format_2d.contains(FormatFlags1::LONG_DATA_OFFSET) {
-            writer.fill(&format!("NameOffset{i}"), name_offset);
+            writer.fill(format!("NameOffset{i}"), name_offset)?;
         } else {
-            writer.fill(&format!("NameOffset{i}"), name_offset as u32);
+            writer.fill(format!("NameOffset{i}"), name_offset as u32)?;
         }
         Ok(())
     }

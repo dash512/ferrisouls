@@ -17,9 +17,10 @@
 //! 
 //! Once you have an `OodleType` instance, you can call {oodle}.compress() or {oodle}.decompress()
 
+#![allow(clippy::missing_safety_doc)]
 
 use std::{ffi::c_void, path::{Path, PathBuf}, sync::OnceLock};
-use libloading::{Library, Symbol};
+use libloading::Library;
 
 use crate::errors::{DCXError, FerrisoulsError};
 use crate::oodle::bindings::*;
@@ -47,13 +48,8 @@ pub trait Oodle {
     //This is not typically needed for Fromsoft games, as decompressed size is stored in DCX headers.
     unsafe fn get_decode_buffer_size(&self, raw_size: usize, compressor: Compressor, corruptable: bool) -> Result<usize, DCXError>;
 
-    // Same as `get_decode_buffer_size` but for overwriting compressed data in-memory without excessive additional allocation.
-    unsafe fn get_decode_buffer_size_in_place(&self, compressor: Compressor, raw_size: usize, corruptable: bool) -> Result<usize, DCXError> {
-        Err(DCXError::Unsupported("This function is not implemented for your Oodle version.".to_string()))
-    }
-
     ///Returns size required for the buffer that takes the compressed output of `compress`
-    unsafe fn get_compress_scratch_bound(&self, compressor: Compressor, raw_size: usize) -> Result<usize, DCXError> {
+    unsafe fn get_compress_scratch_bound(&self, _compressor: Compressor, _raw_size: usize) -> Result<usize, DCXError> {
         Err(DCXError::Unsupported("This function is not implemented for your Oodle version.".to_string()))
     }
 }
@@ -117,7 +113,7 @@ impl Oodle for Oodle26 {
     }
 
     unsafe fn compress(&self, input: &[u8], output: &mut [u8], settings: &OodleSettings) -> Result<usize, DCXError> {
-        let p_options = unsafe { self.get_default_compress_options(&settings) };
+        let p_options = unsafe { self.get_default_compress_options(settings) };
         unsafe { (*p_options).seekChunkReset = true as i32; } // required for the game to not crash --TK
         unsafe { (*p_options).seekChunkLen = 0x40000; } // already default, but included for authenticity --TK
 
@@ -181,7 +177,7 @@ impl Oodle for Oodle26 {
     }
 
     ///Compressor argument is not needed in Oodle2.6, but the field is still required for transparency.
-    unsafe fn get_decode_buffer_size(&self, raw_size: usize, compressor: Compressor, corruptable: bool) -> Result<usize, DCXError> {
+    unsafe fn get_decode_buffer_size(&self, raw_size: usize, _compressor: Compressor, corruptable: bool) -> Result<usize, DCXError> {
         unsafe { Ok( (self.lz_get_decode_size)(raw_size as isize, corruptable as i32) as usize ) }
     }
     
@@ -256,7 +252,7 @@ impl Oodle for Oodle28 {
     }
 
     unsafe fn compress(&self, input: &[u8], output: &mut [u8], settings: &OodleSettings) -> Result<usize, DCXError> {
-        let p_options = unsafe { self.get_default_compress_options(&settings) };
+        let p_options = unsafe { self.get_default_compress_options(settings) };
         unsafe { (*p_options).seekChunkReset = true as i32; } // required for the game to not crash --TK
         unsafe { (*p_options).seekChunkLen = 0x40000; } // already default, but included for authenticity --TK
 
@@ -406,7 +402,7 @@ impl Oodle for Oodle29 {
     }
 
     unsafe fn compress(&self, input: &[u8], output: &mut [u8], settings: &OodleSettings) -> Result<usize, DCXError> {
-        let p_options = unsafe { self.get_default_compress_options(&settings) };
+        let p_options = unsafe { self.get_default_compress_options(settings) };
         unsafe { (*p_options).seekChunkReset = true as i32; } // required for the game to not crash --TK
         unsafe { (*p_options).seekChunkLen = 0x40000; } // already default, but included for authenticity --TK
 
@@ -472,7 +468,7 @@ impl Oodle for Oodle29 {
     }
 
     ///This function takes no arguments as of Oodle2.9. The settings field is still required for transparency but isn't used.
-    unsafe fn get_default_compress_options(&self, settings: &OodleSettings) -> *mut Self::CompressOptions {
+    unsafe fn get_default_compress_options(&self, _settings: &OodleSettings) -> *mut Self::CompressOptions {
         unsafe { (self.lz_get_default_options)() }
     }
 
@@ -535,8 +531,7 @@ impl OodleType {
                 let compressed_len = inst.compress(input, &mut output, &settings)?;
                 output.truncate(compressed_len);
                 Ok(output)
-            },
-            _=> Err(format!("Invalid Oodle compress settings: {:?} with {:?}", self, settings).into())
+            }
         }
     }
 
@@ -588,7 +583,7 @@ pub fn find_oodle() -> Option<PathBuf> {
 pub unsafe fn init_oodle(path: &Path) -> Result<(), FerrisoulsError> {
     let oodle = unsafe { OodleType::load(path)? };
 
-    OODLE
+    let _ =OODLE
         .set(oodle)
         .map_err(|_| { println!("Oodle has already been initialized.") });
     
@@ -597,10 +592,8 @@ pub unsafe fn init_oodle(path: &Path) -> Result<(), FerrisoulsError> {
 
 ///Attempts to automatically find and load an Oodle library.
 pub unsafe fn auto_oodle() -> Result<(), FerrisoulsError> {
-    let path = unsafe {
-        find_oodle()
-            .ok_or_else(|| "Couldn't find Oodle. Please load it yourself with `init_oodle()`.")?
-    };
+    let path = find_oodle()
+            .ok_or("Couldn't find Oodle. Please load it yourself with `init_oodle()`.")?;
     unsafe { init_oodle(path.as_path()) }
 }
 
@@ -608,7 +601,7 @@ pub unsafe fn auto_oodle() -> Result<(), FerrisoulsError> {
 pub fn get_oodle() -> Result<&'static OodleType, FerrisoulsError> {
     OODLE
         .get()
-        .ok_or_else(|| "Oodle has not been loaded. Call init_oodle() first.".into())
+        .ok_or("Oodle has not been loaded. Call init_oodle() first.".into())
 }
 
 ///Returns `true` if an Oodle instance is currently loaded.

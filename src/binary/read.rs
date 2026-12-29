@@ -163,7 +163,7 @@ impl<'a> BinaryReader<'a> {
         let position = self
             .position()
             .checked_add(count)
-            .ok_or_else(|| invalid("Reader position overflow"))?;
+            .ok_or(invalid("Reader position overflow"))?;
 
         self.set_position(position)
     }
@@ -200,7 +200,7 @@ impl<'a> BinaryReader<'a> {
         let position = self
             .steps
             .pop()
-            .ok_or_else(|| invalid("Reader is already stepped all the way out."))?;
+            .ok_or(invalid("Reader is already stepped all the way out."))?;
 
         self.set_position(position)
     }
@@ -236,7 +236,7 @@ impl<'a> BinaryReader<'a> {
     /// Borrows the next `count` bytes straight from the underlying data (no copy).
     pub fn read_slice(&mut self, count: usize) -> Result<&'a [u8]> {
         let position = self.position();
-        let data: &'a [u8] = *self.data.get_ref();
+        let data: &'a [u8] = self.data.get_ref();
         let start = position as usize;
 
         let slice = start
@@ -274,7 +274,7 @@ impl<'a> BinaryReader<'a> {
     /// Reads bytes up to (and consuming) the next NUL, returning them without it.
     fn read_cstring_slice(&mut self) -> Result<&'a [u8]> {
         let start = self.position();
-        let data: &'a [u8] = *self.data.get_ref();
+        let data: &'a [u8] = self.data.get_ref();
         let rest = data.get(start as usize..).unwrap_or(&[]);
 
         let len = rest
@@ -300,7 +300,7 @@ impl<'a> BinaryReader<'a> {
     pub fn multi<T: Readable>(
         &mut self,
         f: impl Fn(&mut Self) -> Result<T>,
-        count: u64
+        count: usize
     ) -> Result<Vec<T>> {
         let mut read = Vec::<T>::new();
 

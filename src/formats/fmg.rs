@@ -6,15 +6,12 @@
 //! * `FMG` - A container for text. Contains a header, encoding information, and then a Vector of `FMGEntry`s.
 //! * `FMGEntry` - A single entry in an `FMG`. It is quite literally just an id and a string of text.
 
-use std::{collections::HashMap, ops::Index, path::Path};
-
-use bitflags::Flags;
+use std::collections::HashMap;
 
 use crate::binary::{BinaryReader, BinaryWriter, IO};
 use crate::binders::{Binder, BinderEntry};
 use crate::binders::bnd4::{BND4, BND4Entry, BND4EntryHeader, BND4Header};
-use crate::errors::{BinaryReaderError, BinaryWriterError, FerrisoulsError};
-
+use crate::errors::{BinaryReaderError, BinaryWriterError};
 
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -92,14 +89,14 @@ impl FMG {
     }
 
     pub fn sort_entries(&mut self) {
-        self.entries.sort_by(|a, b| a.id.cmp(&b.id));
+        self.entries.sort_by_key(|a| a.id);
     }
 
     //Write strings to offset, reusing them for ids that have duplicate text if `reuse_offsets` is true.
     pub fn write_strings(&mut self, writer: &mut BinaryWriter, reuse_offsets: bool) -> Result<(), BinaryWriterError> {
         if !reuse_offsets {
             for (idx,e) in self.entries.iter().enumerate() {
-                if e.text.len() > 0 {
+                if !e.text.is_empty() {
                     writer.fill_varint(format!("StringOffset{}", idx), writer.position() as i64)?;
 
                     if self.unicode {
@@ -118,7 +115,7 @@ impl FMG {
             let mut offsets: HashMap<String, i64> = HashMap::new();
 
             for (idx,e) in self.entries.iter().enumerate() {
-                if e.text.len() > 0 {
+                if !e.text.is_empty() {
                     match offsets.get(&e.text) {
                         Some(offset) => writer.fill_varint(format!("StringOffset{}", idx), *offset)?,
                         None => {
@@ -155,7 +152,7 @@ impl FMG {
         self.to_writer(&mut writer)?;
 
         let header = self.header
-            .ok_or_else(|| "Entry has no BND4 entry header; cannot repack")?;
+            .ok_or("Entry has no BND4 entry header; cannot repack")?;
 
         Ok(BND4Entry {
             name: self.name.clone(),
@@ -169,7 +166,7 @@ impl IO for FMG {
     fn from_reader(reader: &mut BinaryReader) -> Result<Self, BinaryReaderError> {
         let is_hash = reader.peek::<bool>()?;
         if is_hash {
-            reader.set_position(reader.position()+16);
+            reader.set_position(reader.position()+16)?;
         }
 
         reader.assert::<u8>(0u8)?;
@@ -187,7 +184,7 @@ impl IO for FMG {
             false
         };
 
-        let file_size = reader.read_i32()?;
+        let _file_size = reader.read_i32()?;
         let unicode = reader.read_boolean()?;
 
         if version == FMGVersion::DES {
@@ -215,7 +212,7 @@ impl IO for FMG {
 
         let mut entries = Vec::new();
 
-        for i in 0..group_count {
+        for _ in 0..group_count {
             let offset = reader.read_i32()? as i64;
             let first = reader.read_i32()?;
             let last = reader.read_i32()?;
@@ -274,7 +271,7 @@ impl IO for FMG {
     }
 
     fn to_writer(&mut self, writer: &mut BinaryWriter) -> Result<(), BinaryWriterError> {
-        let long = (self.version == FMGVersion::DS3);
+        let long = self.version == FMGVersion::DS3;
 
         writer.big_endian = self.big_endian;
         writer.varint_long = long;
@@ -326,8 +323,8 @@ impl IO for FMG {
             i += 1;
         }
 
-        writer.fill("GroupCount".to_string(), group_count)?;
-        writer.fill_varint("StringOffsets".to_string(), writer.position() as i64)?;
+        writer.fill("GroupCount", group_count)?;
+        writer.fill_varint("StringOffsets", writer.position() as i64)?;
         
         for i in 0..self.entries.len() {
             writer.reserve_varint(format!("StringOffset{i}"))?;
@@ -335,7 +332,7 @@ impl IO for FMG {
 
         self.write_strings(writer, self.reuse_offsets)?;
 
-        writer.fill("FileSize".to_string(), writer.position() as i32)?;
+        writer.fill("FileSize", writer.position() as i32)?;
 
         if self.hash {
             writer.prepend_md5_hash()?;
@@ -381,7 +378,7 @@ impl IO for FMGBinder {
     fn from_reader(reader: &mut BinaryReader) -> Result<Self, BinaryReaderError> {
         let bnd = BND4::from_reader(reader)?;
         let entries: Vec<<Self as Binder>::Entry> = bnd.iter()
-            .map(|e| <Self as Binder>::Entry::from_entry(e))
+            .map(<Self as Binder>::Entry::from_entry)
             .collect::<Result<Vec<_>, _>>()?;
 
         Ok(Self {
@@ -412,10 +409,10 @@ impl Binder for FMGBinder {
 
 impl std::fmt::Display for FMGBinder {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "FMGBinder {{\n");
+        let _=writeln!(f, "FMGBinder {{");
         for l in self.entries.iter() {
-            write!(f, "    ");
-            l.fmt(f);
+            let _=write!(f, "    ");
+            let _=l.fmt(f);
         }
         write!(f, "}}")
     }
@@ -426,14 +423,14 @@ impl std::fmt::Display for FMGBinder {
 #[cfg(test)]
 mod tests {
     use regex::Regex;
-
+    use std::path::Path;
     use crate::{dcx::CompressSettings, oodle::OodleSettings};
     use super::*;
 
     #[test]
     #[ignore = "writes files"]
     fn test_msg() {
-        unsafe { crate::oodle::auto_oodle(); }
+        unsafe { crate::oodle::auto_oodle().unwrap(); }
 
         let (mut fmg, _) = unsafe { 
             FMGBinder::read(Path::new("tests/item.msgbnd.dcx")).unwrap() 

@@ -9,9 +9,9 @@ use bitflags::bitflags;
 use regex::Regex;
 
 use crate::binary::{BinaryReader, BinaryWriter};
-use crate::errors::{BinaryReaderError, FerrisoulsError};
-use crate::formats::param::cell::CellValue;
-use crate::formats::param::util;
+use crate::errors::{BinaryReaderError, BinaryWriterError, FerrisoulsError};
+use crate::formats::params::cell::CellValue;
+use crate::formats::params::util;
 
 
 
@@ -176,9 +176,11 @@ impl Paramdef {
 
     ///Deserializes file data from a reader.
     pub fn from_reader(reader: &mut BinaryReader) -> Result<Self, FerrisoulsError> {
-        let mut paramdef = Paramdef::default();
+        let mut paramdef = Paramdef {
+            big_endian: reader.read_value_at::<i8>(0x2C)? == -1,
+            ..Default::default()
+        };
 
-        paramdef.big_endian = reader.read_value_at::<i8>(0x2C)? == -1;
         reader.big_endian = paramdef.big_endian;
         paramdef.format_version = reader.read_value_at::<i16>(0x2E)?;
         reader.varint_long = paramdef.format_version >= 200;
@@ -273,10 +275,10 @@ impl Paramdef {
         writer.big_endian = self.big_endian;
         writer.varint_long = fv >= 200;
 
-        writer.reserve::<i32>("FileSize");
-        writer.write_i16(if fv >= 200 { 0xFF } else { 0x30 });
-        writer.write_i16(self.data_version);
-        writer.write_i16(self.fields.len() as i16);
+        writer.reserve::<i32>("FileSize")?;
+        writer.write_i16(if fv >= 200 { 0xFF } else { 0x30 })?;
+        writer.write_i16(self.data_version)?;
+        writer.write_i16(self.fields.len() as i16)?;
 
         let field_size: i16 = if self.basic_fields && fv == 0 {
             0x68
@@ -293,29 +295,29 @@ impl Paramdef {
                 _ => { return Err(format!("Unsupported format version: {fv}").into()) }
             }
         };
-        writer.write_i16(field_size);
+        writer.write_i16(field_size)?;
 
         if fv >= 202 {
-            writer.write_i32(0);
-            writer.reserve_varint("ParamTypeOffset");
-            writer.write_i64(0);
-            writer.write_i64(0);
-            writer.write_i32(0);
+            writer.write_i32(0)?;
+            writer.reserve_varint("ParamTypeOffset")?;
+            writer.write_i64(0)?;
+            writer.write_i64(0)?;
+            writer.write_i32(0)?;
         } else if (106..200).contains(&fv) {
-            writer.reserve_varint("ParamTypeOffset");
-            writer.write_i64(0);
-            writer.write_i64(0);
-            writer.write_i64(0);
-            writer.write_i32(0);
+            writer.reserve_varint("ParamTypeOffset")?;
+            writer.write_i64(0)?;
+            writer.write_i64(0)?;
+            writer.write_i64(0)?;
+            writer.write_i32(0)?;
         } else {
-            writer.write_shift_jis_fixed(&self.param_type, 0x20, if fv >= 200 { 0x00 } else { 0x20 });
+            writer.write_shift_jis_fixed(&self.param_type, 0x20, if fv >= 200 { 0x00 } else { 0x20 })?;
         }
 
-        writer.write_i8(if self.big_endian { -1 } else { 0 });
-        writer.write_boolean(self.unicode);
-        writer.write_i16(fv);
+        writer.write_i8(if self.big_endian { -1 } else { 0 })?;
+        writer.write_boolean(self.unicode)?;
+        writer.write_i16(fv)?;
         if fv >= 200 {
-            writer.write_i64(0x38);
+            writer.write_i64(0x38)?;
         }
 
         for (i, field) in self.fields.iter().enumerate() {
@@ -323,29 +325,29 @@ impl Paramdef {
         }
 
         if offset_strings(fv) {
-            writer.fill_varint("ParamTypeOffset", writer.position() as i64);
-            writer.write_shift_jis(&self.param_type, true);
+            writer.fill_varint("ParamTypeOffset", writer.position() as i64)?;
+            writer.write_shift_jis(&self.param_type, true)?;
         }
 
         let field_strings_start = writer.position();
         let mut shared_string_offsets: HashMap<String, i64> = HashMap::new();
         for (i, field) in self.fields.iter().enumerate() {
-            field.write_strings(writer, self, i, &mut shared_string_offsets);
+            field.write_strings(writer, self, i, &mut shared_string_offsets)?;
         }
 
         // This entire heuristic seems extremely dubious
         if fv == 104 || fv == 201 {
             let len = writer.position() - field_strings_start;
-            if len % 0x10 != 0 {
-                writer.write_pattern((0x10 - len % 0x10) as u8, 0x00);
+            if !len.is_multiple_of(0x10) {
+                writer.write_pattern((0x10 - len % 0x10) as u8, 0x00)?;
             }
         } else {
-            if fv >= 202 && writer.position() % 0x10 == 0 {
-                writer.write_pattern(0x10, 0x00);
+            if fv >= 202 && writer.position().is_multiple_of(0x10) {
+                writer.write_pattern(0x10, 0x00)?;
             }
-            writer.pad(0x10);
+            writer.pad(0x10)?;
         }
-        writer.fill("FileSize", writer.position() as i32);
+        writer.fill("FileSize", writer.position() as i32)?;
         Ok(())
     }
 
@@ -435,12 +437,13 @@ impl std::fmt::Display for Paramdef {
 }
 
 
+static ARRAY_LENGTH_RX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^\s*(?P<name>.+?)\s*\[\s*(?P<length>\d+)\s*\]\s*$").unwrap()
+});
 
-
-static ARRAY_LENGTH_RX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\s*(?paramdef<name>.+?)\s*\[\s*(?paramdef<length>\d+)\s*\]\s*$").unwrap());
-static BIT_SIZE_RX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\s*(?paramdef<name>.+?)\s*:\s*(?paramdef<size>\d+)\s*$").unwrap());
+static BIT_SIZE_RX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^\s*(?P<name>.+?)\s*:\s*(?P<size>\d+)\s*$").unwrap()
+});
 
 
 ///Information about a field present in each row in a param.
@@ -494,7 +497,7 @@ fn opt_f32(v: &Option<CellValue>) -> Result<f32, FerrisoulsError> {
         Some(v) => v
             .to_float()
             .map(|f| f as f32)
-            .ok_or_else(|| format!("Cannot convert {v} to f32"))?
+            .ok_or(format!("Cannot convert {v} to f32"))?
     })
 }
 fn opt_f64(v: &Option<CellValue>) -> Result<f64, FerrisoulsError> {
@@ -502,7 +505,7 @@ fn opt_f64(v: &Option<CellValue>) -> Result<f64, FerrisoulsError> {
         None => 0.0,
         Some(v) => v
             .to_float()
-            .ok_or_else(|| format!("Cannot convert {v} to f64"))?
+            .ok_or(format!("Cannot convert {v} to f64"))?
     })
 }
 fn opt_i32(v: &Option<CellValue>) -> Result<i32, FerrisoulsError> {
@@ -511,7 +514,7 @@ fn opt_i32(v: &Option<CellValue>) -> Result<i32, FerrisoulsError> {
         Some(v) => v
             .to_integer()
             .and_then(|i| i32::try_from(i).ok())
-            .ok_or_else(|| format!("Cannot convert {v} to i32"))?
+            .ok_or(format!("Cannot convert {v} to i32"))?
     })
 }
 
@@ -730,60 +733,60 @@ impl Field {
         let fv = def.format_version;
 
         if offset_strings(fv) {
-            writer.reserve_varint(&format!("DisplayNameOffset{index}"));
+            writer.reserve_varint(format!("DisplayNameOffset{index}"))?;
         } else if def.unicode {
-            writer.write_utf16_fixed(&self.display_name, 0x40, if fv >= 104 { 0x00 } else { 0x20 });
+            writer.write_utf16_fixed(&self.display_name, 0x40, if fv >= 104 { 0x00 } else { 0x20 })?;
         } else {
-            writer.write_shift_jis_fixed(&self.display_name, 0x40, if fv >= 104 { 0x00 } else { 0x20 });
+            writer.write_shift_jis_fixed(&self.display_name, 0x40, if fv >= 104 { 0x00 } else { 0x20 })?;
         }
 
         let padding: u8 = if fv >= 106 { 0x00 } else { 0x20 };
-        writer.write_shift_jis_fixed(self.display_type.as_str(), 8, padding);
-        writer.write_shift_jis_fixed(&self.display_format, 8, padding);
+        writer.write_shift_jis_fixed(self.display_type.as_str(), 8, padding)?;
+        writer.write_shift_jis_fixed(&self.display_format, 8, padding)?;
 
         if fv >= 203 {
-            writer.write_pattern(0x10, 0x00);
+            writer.write_pattern(0x10, 0x00)?;
         } else {
-            writer.write_f32(opt_f32(&self.default)?);
-            writer.write_f32(opt_f32(&self.minimum)?);
-            writer.write_f32(opt_f32(&self.maximum)?);
-            writer.write_f32(opt_f32(&self.increment)?);
+            writer.write_f32(opt_f32(&self.default)?)?;
+            writer.write_f32(opt_f32(&self.minimum)?)?;
+            writer.write_f32(opt_f32(&self.maximum)?)?;
+            writer.write_f32(opt_f32(&self.increment)?)?;
         }
 
-        writer.write_i32(self.edit_flags.bits());
+        writer.write_i32(self.edit_flags.bits())?;
         let count = if util::is_array_type(self.display_type) { self.array_length } else { 1 };
-        writer.write_i32(util::get_value_size(self.display_type) * count);
+        writer.write_i32(util::get_value_size(self.display_type) * count)?;
         if def.basic_fields {
             return Ok(());
         }
 
-        writer.reserve_varint(&format!("DescriptionOffset{index}"));
+        writer.reserve_varint(format!("DescriptionOffset{index}"))?;
 
         if offset_strings(fv) {
-            writer.reserve_varint(&format!("InternalTypeOffset{index}"));
+            writer.reserve_varint(format!("InternalTypeOffset{index}"))?;
         } else {
-            writer.write_shift_jis_fixed(&self.internal_type, 0x20, padding);
+            writer.write_shift_jis_fixed(&self.internal_type, 0x20, padding)?;
         }
 
         if offset_strings(fv) {
-            writer.reserve_varint(&format!("InternalNameOffset{index}"));
+            writer.reserve_varint(format!("InternalNameOffset{index}"))?;
         } else if fv >= 102 {
-            writer.write_shift_jis_fixed(&self.make_internal_name(), 0x20, padding);
+            writer.write_shift_jis_fixed(&self.make_internal_name(), 0x20, padding)?;
         }
 
         if fv >= 104 {
-            writer.write_i32(self.sort_id);
+            writer.write_i32(self.sort_id)?;
         }
 
         if fv >= 200 {
-            writer.write_i32(0);
-            writer.reserve::<i64>(&format!("UnkB8Offset{index}"));
-            writer.reserve::<i64>(&format!("UnkC0Offset{index}"));
-            writer.reserve::<i64>(&format!("UnkC8Offset{index}"));
+            writer.write_i32(0)?;
+            writer.reserve::<i64>(&format!("UnkB8Offset{index}"))?;
+            writer.reserve::<i64>(&format!("UnkC0Offset{index}"))?;
+            writer.reserve::<i64>(&format!("UnkC8Offset{index}"))?;
         } else if fv >= 106 {
-            writer.write_i32(0);
-            writer.write_i32(0);
-            writer.write_i32(0);
+            writer.write_i32(0)?;
+            writer.write_i32(0)?;
+            writer.write_i32(0)?;
         }
 
         if fv >= 203 {
@@ -818,60 +821,61 @@ impl Field {
         Ok(())
     }
 
-    pub fn write_strings(&self, writer: &mut BinaryWriter, def: &Paramdef, index: usize, shared_string_offsets: &mut HashMap<String, i64>) {
+    pub fn write_strings(&self, writer: &mut BinaryWriter, def: &Paramdef, index: usize, shared_string_offsets: &mut HashMap<String, i64>) -> Result<(), BinaryWriterError> {
         let fv = def.format_version;
 
         if offset_strings(fv) {
-            writer.fill_varint(&format!("DisplayNameOffset{index}"), writer.position() as i64);
-            writer.write_utf16(&self.display_name, true);
+            writer.fill_varint(format!("DisplayNameOffset{index}"), writer.position() as i64)?;
+            writer.write_utf16(&self.display_name, true)?;
         }
 
         if def.basic_fields {
-            return;
+            return Ok(());
         }
 
         let mut description_offset = 0;
         if let Some(desc) = &self.description {
             description_offset = writer.position();
             if def.unicode {
-                writer.write_utf16(desc, true);
+                writer.write_utf16(desc, true)?;
             } else {
-                writer.write_shift_jis(desc, true);
+                writer.write_shift_jis(desc, true)?;
             }
         }
-        writer.fill_varint(&format!("DescriptionOffset{index}"), description_offset as i64);
+        writer.fill_varint(format!("DescriptionOffset{index}"), description_offset as i64)?;
 
         if offset_strings(fv) {
-            writer.fill_varint(&format!("InternalTypeOffset{index}"), writer.position() as i64);
-            writer.write_ascii(&self.internal_type, true);
+            writer.fill_varint(format!("InternalTypeOffset{index}"), writer.position() as i64)?;
+            writer.write_ascii(&self.internal_type, true)?;
 
-            writer.fill_varint(&format!("InternalNameOffset{index}"), writer.position() as i64);
-            writer.write_ascii(&self.make_internal_name(), true);
+            writer.fill_varint(format!("InternalNameOffset{index}"), writer.position() as i64)?;
+            writer.write_ascii(&self.make_internal_name(), true)?;
         }
 
         if fv >= 200 {
-            fn write_shared_string_maybe(writer: &mut BinaryWriter, offsets: &mut HashMap<String, i64>, s: Option<&str>, unicode: bool) -> i64 {
-                let Some(s) = s else { return 0 };
+            fn write_shared_string_maybe(writer: &mut BinaryWriter, offsets: &mut HashMap<String, i64>, s: Option<&str>, unicode: bool) -> Result<i64, BinaryWriterError> {
+                let Some(s) = s else { return Ok(0) };
                 if let Some(&offset) = offsets.get(s) {
-                    return offset;
+                    return Ok(offset);
                 }
                 let offset = writer.position() as i64;
                 offsets.insert(s.to_string(), offset);
                 if unicode {
-                    writer.write_utf16(s, true);
+                    writer.write_utf16(s, true)?;
                 } else {
-                    writer.write_ascii(s, true);
+                    writer.write_ascii(s, true)?;
                 }
-                offset
+                Ok(offset)
             }
 
-            let o = write_shared_string_maybe(writer, shared_string_offsets, self.unk_b8.as_deref(), false);
-            writer.fill(&format!("UnkB8Offset{index}"), o);
-            let o = write_shared_string_maybe(writer, shared_string_offsets, self.unk_c0.as_deref(), false);
-            writer.fill(&format!("UnkC0Offset{index}"), o);
-            let o = write_shared_string_maybe(writer, shared_string_offsets, self.unk_c8.as_deref(), true);
-            writer.fill(&format!("UnkC8Offset{index}"), o);
+            let o = write_shared_string_maybe(writer, shared_string_offsets, self.unk_b8.as_deref(), false)?;
+            writer.fill(format!("UnkB8Offset{index}"), o)?;
+            let o = write_shared_string_maybe(writer, shared_string_offsets, self.unk_c0.as_deref(), false)?;
+            writer.fill(format!("UnkC0Offset{index}"), o)?;
+            let o = write_shared_string_maybe(writer, shared_string_offsets, self.unk_c8.as_deref(), true)?;
+            writer.fill(format!("UnkC8Offset{index}"), o)?;
         }
+        Ok(())
     }
 
     ///If the paramdef is version aware, returns whether this field is valid for a given regulation version.

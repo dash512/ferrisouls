@@ -41,7 +41,7 @@ impl Range {
 
     pub fn write_ranges(writer: &mut BinaryWriter, ranges: &mut [Range]) -> Result<(), BinaryWriterError> {
         writer.write_i32(ranges.len() as i32)?;
-        for mut range in ranges {
+        for range in ranges {
             range.to_writer(writer)?;
         }
         Ok(())
@@ -49,18 +49,12 @@ impl Range {
 }
 
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct SHAHash {
     /// 32-byte salted SHA hash.
     pub hash: [u8; 32],
     /// Hashed sections of the file.
     pub ranges: Vec<Range>,
-}
-
-impl Default for SHAHash {
-    fn default() -> Self {
-        Self { hash: [0; 32], ranges: Vec::new() }
-    }
 }
 
 impl IO for SHAHash {
@@ -77,18 +71,12 @@ impl IO for SHAHash {
 }
 
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct AESKey {
     /// 16-byte encryption key.
     pub key: [u8; 16],
     /// Encrypted sections of the file.
     pub ranges: Vec<Range>,
-}
-
-impl Default for AESKey {
-    fn default() -> Self {
-        Self { key: [0; 16], ranges: Vec::new() }
-    }
 }
 
 impl IO for AESKey {
@@ -123,7 +111,7 @@ impl AESKey {
                 continue;
             }
 
-            for block in bytes[start..end].chunks_exact_mut(16) {
+            for block in bytes[start..end].as_chunks_mut::<16>().0 {
                 let block = Array::slice_as_mut_array(block).unwrap();
                 cipher.decrypt_block(block);
             }
@@ -147,7 +135,7 @@ impl AESKey {
                 continue;
             }
 
-            for block in bytes[start..end].chunks_exact_mut(16) {
+            for block in bytes[start..end].as_chunks_mut::<16>().0 {
                 let block = Array::slice_as_mut_array(block).unwrap();
                 cipher.encrypt_block(block);
             }

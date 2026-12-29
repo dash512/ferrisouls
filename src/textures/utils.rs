@@ -103,7 +103,7 @@ impl MortonAlgorithms for Morton {}
 
 impl Morton {
     pub fn iter(from: usize, to: usize) -> impl Iterator<Item = (usize, usize)> {
-        (from..to).map(|x| Self::decode(x))
+        (from..to).map(Self::decode)
     }
 }
 
@@ -144,7 +144,7 @@ impl MortonAlgorithms for Morton8 {
 
 impl Morton8 {
     pub fn iter() -> impl Iterator<Item = (usize, usize)> {
-        (0usize..64usize).map(|x| Self::decode(x))
+        (0usize..64usize).map(Self::decode)
     }
 }
 
@@ -435,6 +435,7 @@ impl PS5Util {
     /// Shared PS5 pass. `tile == true` swizzles (linear -> tiled), `false` deswizzles (tiled -> linear).
     /// 
     /// `depth` is 1 for 2D textures; `tile_mode` is 9 (64KB thin) by default in DrSwizzler so it is here as well.
+    #[allow(clippy::too_many_arguments)]
     pub fn transfer(input: &[u8], bpe: usize, block_size_px: usize, width: u32, height: u32, depth: u32, tile_mode: u32, tile: bool) -> Result<Vec<u8>, String> {
         if !bpe.is_power_of_two() || bpe > 16 {
             return Err(format!("Unsupported element size {bpe}!"));
@@ -464,18 +465,18 @@ impl PS5Util {
             .checked_mul(padded_width)
             .and_then(|n| n.checked_mul(padded_height))
             .and_then(|n| n.checked_mul(bpe))
-            .ok_or_else(|| "Texture size overflowed.".to_string())?;
+            .ok_or("Texture size overflowed.".to_string())?;
         let slice_linear_size = elem_width
             .checked_mul(elem_height)
             .and_then(|n| n.checked_mul(bpe))
-            .ok_or_else(|| "Texture size overflowed.".to_string())?;
+            .ok_or("Texture size overflowed.".to_string())?;
 
         let out_len = if tile {
             block_slice_size.checked_mul(block_slice_count)
         } else {
             slice_linear_size.checked_mul(elem_depth)
         }
-        .ok_or_else(|| "Texture size overflowed.".to_string())?;
+        .ok_or("Texture size overflowed.".to_string())?;
         let mut output = vec![0u8; out_len];
 
         for z in 0..elem_depth {
@@ -643,7 +644,7 @@ impl SwitchUtil {
         if single_level_single_slice {
             let block_rows = (height as usize).div_ceil(layout.block_height);
             let mut padded_rows = de_h as usize / layout.block_height;
-            let mult128 = ((block_rows + 127) / 128 * 128).max(8);
+            let mult128 = (block_rows.div_ceil(128) * 128).max(8);
             if mult128 < padded_rows {
                 padded_rows = mult128;
                 de_h = (padded_rows * layout.block_height) as i32;
@@ -718,7 +719,7 @@ impl Xbox360Util {
     ///Swap every pair of bytes (Xbox 360 is big endian). A trailing odd byte is left untouched.
     pub fn byte_swap_16(raw: &[u8]) -> Vec<u8> {
         let mut out = raw.to_vec();
-        for pair in out.chunks_exact_mut(2) {
+        for pair in out.as_chunks_mut::<2>().0.iter_mut() {
             pair.swap(0, 1);
         }
         out
@@ -785,7 +786,7 @@ impl Xbox360Util {
         let size = (width1 / block_size)
             .checked_mul(height1 / block_size)
             .and_then(|n| n.checked_mul(bytes_per_block))
-            .ok_or_else(|| "Texture size overflowed.".to_string())?;
+            .ok_or("Texture size overflowed.".to_string())?;
 
         // Copy into a buffer of the aligned size (padded with zeroes / truncated).
         let mut padded = vec![0u8; size];
@@ -810,10 +811,10 @@ impl Xbox360Util {
 
                 let src_bytes = padded
                     .get(src..src + bytes_per_block)
-                    .ok_or_else(|| "Xbox 360 source offset out of range.".to_string())?;
+                    .ok_or("Xbox 360 source offset out of range.".to_string())?;
                 output
                     .get_mut(dst..dst + bytes_per_block)
-                    .ok_or_else(|| "Xbox 360 destination offset out of range.".to_string())?
+                    .ok_or("Xbox 360 destination offset out of range.".to_string())?
                     .copy_from_slice(src_bytes);
             }
         }
@@ -852,6 +853,7 @@ impl Util {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn extract_tile_raw(
         tex_buffer: &[u8],
         mut tex_buffer_total_width: usize,

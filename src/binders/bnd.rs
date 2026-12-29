@@ -1,9 +1,8 @@
 //! General purpose container used in very old games such as Metal Wolf Chaos
 
-use super::{BinderFlags, EntryFlags};
-use crate::binary::{IO, BinaryReader, BinaryWriter, misc::VariableUInt};
+use crate::binary::{IO, BinaryReader, BinaryWriter};
 use crate::binders::{Binder, BinderEntry};
-use crate::errors::{BinaryReaderError, BinaryWriterError, FerrisoulsError};
+use crate::errors::{BinaryReaderError, BinaryWriterError};
 
 
 #[derive(Debug, Clone)]
@@ -219,10 +218,10 @@ impl IO for BND {
         //root path
         if !self.root_file_path.is_empty() {
             let pos = writer.position() as u32;
-            writer.fill::<u32>("RootPath".to_string(), pos)?;
+            writer.fill::<u32>("RootPath", pos)?;
             writer.write_shift_jis(&self.root_file_path, true)?;
         } else {
-            writer.fill::<u32>("RootPath".to_string(), 0)?;
+            writer.fill::<u32>("RootPath", 0)?;
         }
 
         //entry names
@@ -244,7 +243,7 @@ impl IO for BND {
         }
 
         let end = writer.position() as u32;
-        writer.fill::<u32>("FileSize".to_string(), end)?;
+        writer.fill::<u32>("FileSize", end)?;
 
         Ok(())
     }

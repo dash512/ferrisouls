@@ -1,8 +1,8 @@
 //! Various utilities for use in the `param.rs` module.
 
 use crate::errors::FerrisoulsError;
-use crate::formats::param::cell::CellValue;
-use crate::formats::param::paramdef::{DefType, EditFlags, Field, Paramdef};
+use crate::formats::params::cell::CellValue;
+use crate::formats::params::paramdef::{DefType, EditFlags, Field, Paramdef};
 
 pub fn get_default_format(ty: DefType) -> String {
     match ty {
@@ -163,11 +163,11 @@ pub fn get_value_size(ty: DefType) -> i32 {
 
 fn default_int<T: TryFrom<i128>>(v: &Option<CellValue>, ty: &str) -> Result<T, FerrisoulsError> {
     Ok(match v {
-        None => T::try_from(0).ok().ok_or_else(|| format!("Default0 cannot be converted to {ty}"))?,
+        None => T::try_from(0).ok().ok_or(format!("Default0 cannot be converted to {ty}"))?,
         Some(v) => v
             .to_integer()
             .and_then(|n| T::try_from(n).ok())
-            .ok_or_else(|| format!("Default {v} cannot be converted to {ty}"))?
+            .ok_or(format!("Default {v} cannot be converted to {ty}"))?
     })
 }
 
@@ -176,7 +176,7 @@ fn default_float(v: &Option<CellValue>, ty: &str) -> Result<f64, FerrisoulsError
         None => 0.0,
         Some(v) => v
             .to_float()
-            .ok_or_else(|| format!("Default {v} cannot be converted to {ty}"))?
+            .ok_or(format!("Default {v} cannot be converted to {ty}"))?
     })
 }
 

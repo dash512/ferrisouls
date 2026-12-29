@@ -407,19 +407,19 @@ impl Bc {
             }
 
             Self::Bc4 { signed: false } => {
-                let r: Vec<u8> = p.data.chunks_exact(4).map(|px| px[0]).collect();
+                let r: Vec<u8> = p.data.as_chunks::<4>().0.iter().map(|px| px[0]).collect();
                 let surface = intel_tex_2::RSurface { data: &r, width: w, height: h, stride: w };
                 intel_tex_2::bc4::compress_blocks(&surface)
             }
             Self::Bc5 { signed: false } => {
-                let rg: Vec<u8> = p.data.chunks_exact(4).flat_map(|px| [px[0], px[1]]).collect();
+                let rg: Vec<u8> = p.data.as_chunks::<4>().0.iter().flat_map(|px| [px[0], px[1]]).collect();
                 let surface = intel_tex_2::RgSurface { data: &rg, width: w, height: h, stride: w * 2 };
                 intel_tex_2::bc5::compress_blocks(&surface)
             }
 
             Self::Bc6h { signed: false } => {
                 let mut buf = Vec::with_capacity(p.width * p.height * 8);
-                for px in p.data.chunks_exact(4) {
+                for px in p.data.as_chunks::<4>().0.iter() {
                     for (i, &c) in px.iter().enumerate() {
                         let v = if i < 3 { srgb_to_linear(c) } else { f32::from(c) / 255.0 };
                         buf.extend_from_slice(&f32_to_half(v).to_le_bytes());
@@ -497,7 +497,7 @@ impl RgbaImage {
             .width
             .checked_mul(self.height)
             .and_then(|n| n.checked_mul(4))
-            .ok_or_else(|| "Image size overflow")?;
+            .ok_or("Image size overflow")?;
         if self.width == 0 || self.height == 0 || self.data.len() != expected {
             return Err("Image data doesn't match its dimensions".into());
         }
@@ -541,17 +541,17 @@ impl RgbaImage {
         if width == 0 || height == 0 {
             return Err("Invalid texture dimensions".into());
         }
-        let codec = Codec::of(format).ok_or_else(|| format!("Unsupported DXGI format: {format:?}"))?;
+        let codec = Codec::of(format).ok_or(format!("Unsupported DXGI format: {format:?}"))?;
         let required = codec
             .surface_len(width, height)
-            .ok_or_else(|| "Required length overflow")?;
+            .ok_or("Required length overflow")?;
         let src = data.get(..required).ok_or_else(|| -> BinaryReaderError {
             format!("Not enough data! Need {required} bytes for {width}x{height} {format:?}, have {}.", data.len()).into() }
         )?;
         let out_len = width
             .checked_mul(height)
             .and_then(|n| n.checked_mul(4))
-            .ok_or_else(|| "Output length overflow")?;
+            .ok_or("Output length overflow")?;
 
         let out = match codec {
             Codec::Pixel(p) => {
@@ -644,15 +644,15 @@ impl RgbaImage {
         let total = width
             .checked_mul(height)
             .and_then(|n| n.checked_mul(bytes_pp))
-            .ok_or_else(|| "TGA size overflow")?;
+            .ok_or("TGA size overflow")?;
 
         let rle_buf;
         let raw: &[u8] = if rle {
             rle_buf = decode_rle(bytes, pos, bytes_pp, total)?;
             &rle_buf
         } else {
-            let end = pos.checked_add(total).ok_or_else(|| "TGA size overflow")?;
-            bytes.get(pos..end).ok_or_else(|| "Truncated TGA pixel data")?
+            let end = pos.checked_add(total).ok_or("TGA size overflow")?;
+            bytes.get(pos..end).ok_or("Truncated TGA pixel data")?
         };
 
         let has_alpha = bytes_pp == 4 && desc & 0x0F != 0;
@@ -697,7 +697,7 @@ impl RgbaImage {
         let buf_len = reader
             .output_line_size(width as u32)
             .and_then(|line| line.checked_mul(height))
-            .ok_or_else(|| "PNG size overflow")?;
+            .ok_or("PNG size overflow")?;
         let mut buf = vec![0u8; buf_len];
 
         let frame = reader.next_frame(&mut buf)?;
@@ -736,12 +736,12 @@ impl RgbaImage {
     /// when injecting into a TPF/swizzled container.
     pub fn to_surface(&self, format: DxgiFormat, quality: Quality) -> Result<Vec<u8>, BinaryWriterError> {
         self.validate()?;
-        let codec = Codec::of(format).ok_or_else(|| format!("Unsupported DXGI format for encoding: {format:?}"))?;
+        let codec = Codec::of(format).ok_or(format!("Unsupported DXGI format for encoding: {format:?}"))?;
 
         let out = match codec {
             Codec::Pixel(p) => {
                 let mut out = Vec::with_capacity(self.width * self.height * p.bytes());
-                for px in self.data.chunks_exact(4) {
+                for px in self.data.as_chunks::<4>().0.iter() {
                     p.encode([px[0], px[1], px[2], px[3]], &mut out);
                 }
                 out
@@ -749,7 +749,7 @@ impl RgbaImage {
             Codec::Block(bc) => bc.encode(self, quality)?,
         };
 
-        let expected = codec.surface_len(self.width, self.height).ok_or_else(|| "Surface size overflow")?;
+        let expected = codec.surface_len(self.width, self.height).ok_or("Surface size overflow")?;
         if out.len() != expected {
             return Err(format!("{format:?} encoder produced {} bytes, expected {expected}", out.len()).into());
         }
@@ -764,7 +764,7 @@ impl RgbaImage {
     ///DDS in `format`. Always writes a DX10 header so the format is unambiguous.
     pub fn to_dds_with(&self, format: DxgiFormat, opts: EncodeOptions) -> Result<Vec<u8>, BinaryWriterError> {
         self.validate()?;
-        let codec = Codec::of(format).ok_or_else(|| format!("Unsupported DXGI format for DDS output: {format:?}"))?;
+        let codec = Codec::of(format).ok_or(format!("Unsupported DXGI format for DDS output: {format:?}"))?;
 
         let width = i32::try_from(self.width)?;
         let height = i32::try_from(self.height)?;
@@ -789,7 +789,7 @@ impl RgbaImage {
         let (size_field, is_block) = match codec {
             Codec::Pixel(p) => (self.width * p.bytes(), false),
             Codec::Block(_) => (
-                codec.surface_len(self.width, self.height).ok_or_else(|| "Surface size overflow")?,
+                codec.surface_len(self.width, self.height).ok_or("Surface size overflow")?,
                 true,
             ),
         };
@@ -822,7 +822,7 @@ impl RgbaImage {
         });
 
         dds.data = data;
-        Ok(dds.to_bytes()?)
+        dds.to_bytes()
     }
 
     ///Encodes as TGA. Always top-left origin, 32 bpp with 8 alpha bits.
@@ -840,7 +840,7 @@ impl RgbaImage {
 
         let mut tga = Vec::with_capacity(18 + self.data.len());
         tga.extend_from_slice(&header);
-        tga.extend(self.data.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], p[3]]));
+        tga.extend(self.data.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], p[3]]));
         Ok(tga)
     }
 
@@ -883,8 +883,8 @@ impl RgbaImage {
                 for sy in y0..y1 {
                     for sx in x0..x1 {
                         let o = (sy * self.width + sx) * 4;
-                        for c in 0..4 {
-                            sum[c] += u32::from(self.data[o + c]);
+                        for (idx, int) in sum.iter_mut().enumerate() {
+                            *int += u32::from(self.data[o + idx])
                         }
                     }
                 }
@@ -1042,8 +1042,8 @@ pub fn crop_tga(src: &[u8], x: u16, y: u16, w: u16, h: u16) -> Result<Vec<u8>, F
 
     //header
     out[2] = 2; // type
-    out[12..14].copy_from_slice(&(w as u16).to_le_bytes());
-    out[14..16].copy_from_slice(&(h as u16).to_le_bytes());
+    out[12..14].copy_from_slice(&w.to_le_bytes());
+    out[14..16].copy_from_slice(&w.to_le_bytes());
     out[16] = bpp;
 
     //preserve the origin
@@ -1121,19 +1121,19 @@ fn decode_rle(src: &[u8], mut pos: usize, bytes_pp: usize, total: usize) -> Resu
     let mut raw = Vec::with_capacity(total.min(src.len().saturating_mul(128)));
 
     while raw.len() < total {
-        let header = *src.get(pos).ok_or_else(|| "Truncated TGA RLE data")?;
+        let header = *src.get(pos).ok_or("Truncated TGA RLE data")?;
         pos += 1;
         let count = (header & 0x7F) as usize + 1;
 
         if header & 0x80 != 0 {
-            let px = src.get(pos..pos + bytes_pp).ok_or_else(|| "Truncated TGA RLE data")?;
+            let px = src.get(pos..pos + bytes_pp).ok_or("Truncated TGA RLE data")?;
             pos += bytes_pp;
             for _ in 0..count {
                 raw.extend_from_slice(px);
             }
         } else {
             let n = count * bytes_pp;
-            raw.extend_from_slice(src.get(pos..pos + n).ok_or_else(|| "Truncated TGA RLE data")?);
+            raw.extend_from_slice(src.get(pos..pos + n).ok_or("Truncated TGA RLE data")?);
             pos += n;
         }
     }

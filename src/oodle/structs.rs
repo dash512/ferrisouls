@@ -4,7 +4,7 @@ use std::ffi::c_void;
 use crate::oodle::enums::{Compressor, CompressionLevel, Profile, Jobify};
 pub type OodleBool = i32;
 
-#[derive(Debug, Copy, Clone)]
+#[derive(Debug, Copy, Clone, PartialEq)]
 pub struct OodleSettings {
     pub compressor: Compressor,
     pub level: CompressionLevel

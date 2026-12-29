@@ -2,12 +2,12 @@
 
 use crate::binary::IO;
 use crate::binders::{Binder, BinderEntry};
-use crate::dcx::{Compress, CompressSettings, DCXType, Decompress};
+use crate::dcx::{Compress, CompressSettings, Decompress};
 use crate::errors::{BinaryReaderError, BinaryWriterError};
 use crate::games::Game;
 use crate::binary::{BinaryReader, BinaryWriter, misc::VariableUInt};
 use crate::oodle::OodleSettings;
-use super::{BinderFlags, EntryFlags, FerrisoulsError, hash_table::BinderHashTable};
+use super::{BinderFlags, EntryFlags, hash_table::BinderHashTable};
 
 
 #[derive(Debug, Clone, Default)]
@@ -192,7 +192,7 @@ impl BND4EntryHeader {
             None
         };
 
-        let (names1_id, names1_pad) = if format == BinderFlags::HAS_NAMES_1 {
+        let (names1_id, _names1_pad) = if format == BinderFlags::HAS_NAMES_1 {
             (
                 Some(reader.read_i32()?),
                 Some(reader.read_i32()?),
@@ -231,7 +231,7 @@ impl BND4EntryHeader {
         }
 
         if format.has_ids() {
-            writer.write_i32(self.entry_id.ok_or_else(|| format!("BND4 entry {} requires an ID.", index))?)?;
+            writer.write_i32(self.entry_id.ok_or(format!("BND4 entry {} requires an ID.", index))?)?;
         }
 
         if format.has_names() {
@@ -239,7 +239,7 @@ impl BND4EntryHeader {
         }
 
         if format == BinderFlags::HAS_NAMES_1 {
-            writer.write_i32(self.names1_id.ok_or_else(|| format!("BND4 entry {} requires a Names1 ID.", index))?)?;
+            writer.write_i32(self.names1_id.ok_or(format!("BND4 entry {} requires a Names1 ID.", index))?)?;
             writer.write_i32(0)?;
         }
 
@@ -283,7 +283,7 @@ impl BND4Entry {
             let (data, _) = unsafe { Decompress::raw(&stored_data) }?;
 
             let expected_size = header.uncompressed_size
-                .ok_or_else(|| "Compressed BND4 entry has no uncompressed size")?;
+                .ok_or("Compressed BND4 entry has no uncompressed size")?;
 
             if data.len() != expected_size as usize {
                 return Err(format!("Expected entry size of {}, got {}", expected_size, data.len()).into());
@@ -323,7 +323,7 @@ impl BND4Entry {
         }
 
         if flags.has_long_offsets() {
-            writer.fill::<u64>(format!("FileDataOffset{}", index), data_offset as u64)?;
+            writer.fill::<u64>(format!("FileDataOffset{}", index), data_offset)?;
         } else {
             writer.fill::<u32>(format!("FileDataOffset{}", index), data_offset as u32)?;
         }
@@ -409,14 +409,14 @@ impl IO for BND4 {
         // Hash table
         if self.header.extended == 4 {
             writer.pad_align(8)?; //align to 8 bytes
-            writer.fill::<u64>("HashTableOffset".to_string(), writer.position())?;
+            writer.fill::<u64>("HashTableOffset", writer.position())?;
 
             let names: Vec<String> = self.entries
                 .iter()
                 .enumerate()
                 .map(|(index, entry)| {
                     entry.name.clone()
-                        .ok_or_else(|| format!("BND4 entry {} requires a name for the hash table.", index))
+                        .ok_or(format!("BND4 entry {} requires a name for the hash table.", index))
                 })
                 .collect::<Result<_, _>>()?;
 
@@ -424,11 +424,11 @@ impl IO for BND4 {
             hash_table.to_writer(writer)?;
 
         } else {
-            writer.fill::<u64>("HashTableOffset".to_string(), 0)?;
+            writer.fill::<u64>("HashTableOffset", 0)?;
         }
 
         //header region ends AFTER hash table
-        writer.fill::<u64>("HeadersEnd".to_string(), writer.position())?;
+        writer.fill::<u64>("HeadersEnd", writer.position())?;
 
         // File data
         for (index, entry) in self.entries.iter().enumerate() {

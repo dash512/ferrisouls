@@ -1,6 +1,6 @@
 //! Module for certain handling of directories and files
 
-use std::{ffi::OsStr, fs::File, io::Write, path::{Path, PathBuf}};
+use std::{ffi::OsStr, path::{Path, PathBuf}};
 
 
 ///Returns all files in directory `dir` which match predicate `f(file)`.
@@ -10,17 +10,15 @@ pub fn get_files_by(
 ) -> Vec<PathBuf> {
     let mut files = Vec::new();
 
-    for file in dir.read_dir().expect("failed to read directory!") {
-        if let Ok(file) = file {
-            let path = file.path();
-            let strpath = match path.to_str() {
-                Some(value) => value,
-                None => continue
-            };
+    for file in dir.read_dir().expect("failed to read directory!").flatten() {
+        let path = file.path();
+        let strpath = match path.to_str() {
+            Some(value) => value,
+            None => continue
+        };
 
-            if f(strpath) {
-                files.push(path);
-            }
+        if f(strpath) {
+            files.push(path);
         }
     }
 
@@ -45,7 +43,7 @@ pub fn checked_write(
     if path.try_exists()? {
         let to = path.with_added_extension("bak");
         if !to.exists() {
-            std::fs::rename(&path, to)?;
+            std::fs::rename(path, to)?;
         }
     }
     std::fs::write(path, data)

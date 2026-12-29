@@ -7,7 +7,7 @@
 
 use crate::binary::{IO, SplitIO};
 use crate::binary::{BinaryReader, BinaryWriter};
-use crate::binders::{Binder, BinderEntry};
+use crate::binders::{Binder};
 use crate::dcx::{Compress, CompressSettings, Decompress};
 use crate::errors::{BinaryReaderError, BinaryWriterError};
 use crate::games::Game;
@@ -274,7 +274,7 @@ impl BXF4 {
             let (data, _) = unsafe { Decompress::raw(&stored_data) }?;
 
             let expected_size = header.uncompressed_size
-                .ok_or_else(|| "Compressed BXF4 entry has no uncompressed size")?;
+                .ok_or("Compressed BXF4 entry has no uncompressed size")?;
 
             if data.len() != expected_size as usize {
                 return Err(format!("Expected entry size of {}, got {}", expected_size, data.len()).into());
@@ -313,7 +313,7 @@ impl BXF4 {
         }
 
         if flags.has_long_offsets() {
-            bhd.fill::<u64>(format!("FileDataOffset{}", index), data_offset as u64)?;
+            bhd.fill::<u64>(format!("FileDataOffset{}", index), data_offset)?;
         } else {
             bhd.fill::<u32>(format!("FileDataOffset{}", index), data_offset as u32)?;
         }
@@ -386,21 +386,21 @@ impl SplitIO for BXF4 {
         // Hash table
         if self.header.extended == 4 {
             bhd.pad_align(8)?;
-            bhd.fill::<u64>("HashTableOffset".to_string(), bhd.position())?;
+            bhd.fill::<u64>("HashTableOffset", bhd.position())?;
  
             let names: Vec<String> = self.entries
                 .iter()
                 .enumerate()
                 .map(|(index, entry)| {
                     entry.name.clone()
-                        .ok_or_else(|| format!("BXF4 entry {} requires a name for the hash table.", index))
+                        .ok_or(format!("BXF4 entry {} requires a name for the hash table.", index))
                 })
                 .collect::<Result<_, _>>()?;
  
             let mut hash_table = BinderHashTable::from_names(&names)?;
             hash_table.to_writer(bhd)?;
         } else {
-            bhd.fill::<u64>("HashTableOffset".to_string(), 0)?;
+            bhd.fill::<u64>("HashTableOffset", 0)?;
         }
  
         // File data goes in the BDT, sizes/offsets are filled back into the BHD
@@ -427,7 +427,7 @@ mod tests {
 
     #[test]
     fn test_bxf4() {
-        unsafe { crate::oodle::auto_oodle(); }
+        unsafe { crate::oodle::auto_oodle().unwrap(); }
 
         unsafe {
         let bxf = BXF4::read(
