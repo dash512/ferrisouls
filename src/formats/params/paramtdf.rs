@@ -6,10 +6,10 @@ use crate::{binders::{Binder, BinderEntry}, errors::BinaryReaderError};
 use super::paramdef::DefType;
 
 pub struct Paramtdf {
-    name: String,
-    deftype: DefType,
+    pub name: String,
+    pub deftype: DefType,
 
-    entries: Vec<Entry>
+    pub entries: Vec<Entry>
 }
 
 impl Default for Paramtdf {
@@ -129,8 +129,8 @@ impl Display for Value {
 
 
 pub struct Entry {
-    name: Option<String>,
-    value: Value
+    pub name: Option<String>,
+    pub value: Value
 }
 
 impl ToString for Entry {
