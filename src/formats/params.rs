@@ -5,6 +5,7 @@ pub mod cell;
 pub mod row;
 pub mod paramdef;
 pub mod util;
+pub mod paramtdf;
 
 pub struct ParamdefMatchOptions {
     pub min_score: u8,

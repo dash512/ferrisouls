@@ -332,7 +332,7 @@ impl<'a> BinaryReader<'a> {
     }
 
     /// Reads a `T` at `offset`, then returns to the current position.
-    pub fn read_value_at<T: Readable>(&mut self, offset: u64) -> Result<T> {
+    pub fn read_at<T: Readable>(&mut self, offset: u64) -> Result<T> {
         self.with_position(offset, |r| r.read())
     }
 
@@ -343,10 +343,6 @@ impl<'a> BinaryReader<'a> {
 
     pub fn get_bytes(&mut self, offset: u64, count: usize) -> Result<Vec<u8>> {
         self.with_position(offset, |r| r.read_bytes(count))
-    }
-
-    pub fn read_at(&mut self, offset: u64, length: usize) -> Result<Vec<u8>> {
-        self.with_position(offset, |r| r.read_bytes(length))
     }
 
     //region Assertions

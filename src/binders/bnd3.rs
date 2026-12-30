@@ -180,7 +180,7 @@ impl BND3Entry {
             None => None,
         };
 
-        let data = reader.read_at(header.data_offset.as_u64(), header.compressed_size as usize)?;
+        let data = reader.get_bytes(header.data_offset.as_u64(), header.compressed_size as usize)?;
 
         Ok(Self { header, name, data })
     }

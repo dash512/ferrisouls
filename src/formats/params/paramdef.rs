@@ -1,4 +1,4 @@
-//! PARAMDEFs that applied to PARAMs.
+//! A companion format to params that describes each field present in the rows. Extension: .def, .paramdef
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 use bitflags::bitflags;
 use regex::Regex;
 
-use crate::binary::{BinaryReader, BinaryWriter};
+use crate::binary::{BinaryReader, BinaryWriter, IO};
 use crate::errors::{BinaryReaderError, BinaryWriterError, FerrisoulsError};
 use crate::formats::params::cell::CellValue;
 use crate::formats::params::util;
@@ -41,7 +41,6 @@ pub enum DefType {
 }
 
 impl DefType {
-    /// The name used in the binary and XML formats (C# `ToString()`).
     pub fn as_str(&self) -> &'static str {
         match self {
             DefType::S8 => "s8",
@@ -101,36 +100,66 @@ bitflags! {
 }
 
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[repr(i16)]
+#[allow(non_camel_case_types)]
+pub enum FormatVersion {
+    /// 0 - Armored Core Formula Front PS2, possibly not used yet  
+    ACFF = 0,
+    /// 101 - Enchanted Arms, Chromehounds, AC4/FA/V/VD, Shadow Assault: Tenchu
+    SAT = 101,
+    /// 102 - Demon's Souls
+    DES = 102,
+    /// 103 - Ninja Blade, Another Century's Episode: R
+    NB = 103,
+    /// 104 - Dark Souls, Steel Battalion: Heavy Armor
+    DS = 104,
+    /// 106 - Elden Ring (deprecated ObjectParam)
+    ER_OLD = 106,
+    /// 201 - Bloodborne
+    BB = 201,
+    /// 202 - Dark Souls 3
+    DS3 = 202,
+    #[default]
+    /// 203 - Elden Ring, Armored Core 6
+    ER_AC6 = 203
+}
+
+impl FormatVersion {
+    pub fn from_i16(int: i16) -> Result<Self, String> {
+        Ok(match int {
+            0 => Self::ACFF,
+            101 => Self::SAT,
+            102 => Self::DES,
+            103 => Self::NB,
+            104 => Self::DS,
+            106 => Self::ER_OLD,
+            201 => Self::BB,
+            202 => Self::DS3,
+            203 => Self::ER_AC6,
+            i=> return Err(format!("Invalid FormatVersion: {i}"))
+        })
+    }
+
+    ///Whether this format stores strings by offset.
+    pub fn offset_strings(&self) -> bool {
+        matches!(self, Self::ER_OLD | Self::DS3 | Self::ER_AC6)
+    }
+
+    ///Whether field default, minimum, maximum, and increment may be variable type.
+    ///If false, they are always floats.
+    pub fn variable_values(&self) -> bool { *self as i16 >= 203 }
+}
 
 
-///A companion format to params that describes each field present in the rows.
-///Extension: .def, .paramdef
-#[derive(Debug, Clone)]
+#[derive(Debug, Default, Clone)]
 pub struct Paramdef {
     pub data_version: i16, // indicates row data structure
     pub param_type: String,
     pub big_endian: bool, // only true for PS3/Xbox360
     pub unicode: bool, // true = utf-16 strings, false = shift-jis
     /// Determines format of the file.
-    /// 
-    /// 0 - Armored Core Formula Front PS2, possibly not used yet  
-    /// 
-    /// 101 - Enchanted Arms, Chromehounds, AC4/FA/V/VD, Shadow Assault: Tenchu
-    ///   
-    /// 102 - Demon's Souls
-    /// 
-    /// 103 - Ninja Blade, Another Century's Episode: R
-    /// 
-    /// 104 - Dark Souls, Steel Battalion: Heavy Armor
-    /// 
-    /// 106 - Elden Ring (deprecated ObjectParam)
-    /// 
-    /// 201 - Bloodborne
-    /// 
-    /// 202 - Dark Souls 3
-    /// 
-    /// 203 - Elden Ring, Armored Core 6
-    pub format_version: i16,
+    pub format_version: FormatVersion,
     /// Fields in each param row, in order of appearance.
     ///
     /// Fields are shared with cells via `Rc`; to edit one in place use `Rc::make_mut`.
@@ -142,212 +171,18 @@ pub struct Paramdef {
     pub basic_fields: bool,
 }
 
-///PARAMDEF formatted for DS1.
-impl Default for Paramdef {
-    fn default() -> Self {
-        Paramdef {
-            data_version: 0,
-            param_type: String::new(),
-            big_endian: false,
-            unicode: false,
-            format_version: 104,
-            fields: Vec::new(),
-            version_aware: false,
-            basic_fields: false,
-        }
-    }
-}
-
-///True for the formats that store strings via offsets (versions 106..200 and 202+).
-fn offset_strings(format_version: i16) -> bool {
-    format_version >= 202 || (106..200).contains(&format_version)
-}
-
 impl Paramdef {
     pub fn new() -> Self {
         Self::default()
     }
 
-    ///Whether field default, minimum, maximum, and increment may be variable type.
-    ///If false, they are always floats.
-    pub fn variable_editor_value_types(&self) -> bool {
-        self.format_version >= 203
-    }
-
-    ///Deserializes file data from a reader.
-    pub fn from_reader(reader: &mut BinaryReader) -> Result<Self, FerrisoulsError> {
-        let mut paramdef = Paramdef {
-            big_endian: reader.read_value_at::<i8>(0x2C)? == -1,
-            ..Default::default()
-        };
-
-        reader.big_endian = paramdef.big_endian;
-        paramdef.format_version = reader.read_value_at::<i16>(0x2E)?;
-        reader.varint_long = paramdef.format_version >= 200;
-        let fv = paramdef.format_version;
-
-        reader.read_i32()?; // File size
-        let header_size = reader.matches(|r| r.read_i16(), &[0x30, 0xFF])?;
-        paramdef.data_version = reader.read_i16()?;
-        let field_count = reader.read_i16()?;
-        let field_size = reader.matches(
-            |r| r.read_i16(), 
-            &[0x48, 0x68, 0x6C, 0x88, 0x8C, 0xAC, 0xB0, 0xD0]
-        )?;
-
-        if fv >= 202 {
-            reader.assert::<i32>(0)?;
-
-            //NOTE: is there a reason for shift-his instead of ASCII here?
-            let offset = reader.read_i64()?;
-            paramdef.param_type = reader.get_shift_jis(offset as u64)?;
-            reader.assert::<i64>(0)?;
-            reader.assert::<i64>(0)?;
-            reader.assert::<i32>(0)?;
-        } else if (106..200).contains(&fv) {
-            let offset = reader.read_i32()? as i64;
-            paramdef.param_type = reader.get_shift_jis(offset as u64)?;
-            reader.assert::<i64>(0)?;
-            reader.assert::<i64>(0)?;
-            reader.assert::<i64>(0)?;
-            reader.assert::<i32>(0)?;
-        } else {
-            paramdef.param_type = reader.read_shift_jis_fixed(0x20)?;
-        }
-
-        reader.matches(|r| r.read_i8(), &[0, -1])?; // big endian
-        paramdef.unicode = reader.read_boolean()?;
-        reader.matches(|r| r.read_i16(), &[0, 101, 102, 103, 104, 106, 201, 202, 203])?; // format version
-        if fv >= 200 {
-            reader.assert::<i64>(0x38)?;
-        }
-
-        if !((fv < 200 && header_size == 0x30) || (fv >= 200 && header_size == 0xFF)) {
-            return Err(format!("Unexpected header size 0x{header_size:X} for version {fv}.").into());
-        }
-
-        paramdef.basic_fields = fv == 0 && field_size == 0x68;
-
-        // Please note that for version 103 this value is wrong.
-        let field_size_ok = paramdef.basic_fields
-            || matches!(
-                (fv, field_size),
-                (101, 0x8C)
-                    | (102, 0xAC)
-                    | (103, 0x6C)
-                    | (104, 0xB0)
-                    | (106, 0x48)
-                    | (201, 0xD0)
-                    | (202, 0x68)
-                    | (203, 0x88)
-            );
-        if !field_size_ok {
-            return Err(format!("Unexpected field size 0x{field_size:X} for version {fv}.").into());
-        }
-
-        paramdef.fields = Vec::with_capacity(field_count.max(0) as usize);
-        for _ in 0..field_count {
-            let field = Field::from_reader(reader, &paramdef)?;
-            paramdef.fields.push(Rc::new(field));
-        }
-        Ok(paramdef)
-    }
-
     /// Verifies that the file can be written safely.
     pub fn validate(&self) -> Result<(), FerrisoulsError> {
-        let fv = self.format_version;
+        let fv = self.format_version  as i16;
         let ok = (self.basic_fields && fv == 0) || matches!(fv, 101 | 102 | 103 | 104 | 106 | 201 | 202 | 203);
         if !ok {
             return Err(format!("Unsupported version: {fv}").into());
         }
-        Ok(())
-    }
-
-
-
-    /// Serializes file data to a writer.
-    pub fn write(&self, writer: &mut BinaryWriter) -> Result<(), FerrisoulsError> {
-        if self.version_aware {
-            return Err("Version aware PARAMDEFs cannot be written as binary.".into());
-        }
-
-        let fv = self.format_version;
-        writer.big_endian = self.big_endian;
-        writer.varint_long = fv >= 200;
-
-        writer.reserve::<i32>("FileSize")?;
-        writer.write_i16(if fv >= 200 { 0xFF } else { 0x30 })?;
-        writer.write_i16(self.data_version)?;
-        writer.write_i16(self.fields.len() as i16)?;
-
-        let field_size: i16 = if self.basic_fields && fv == 0 {
-            0x68
-        } else {
-            match fv {
-                101 => 0x8C,
-                102 => 0xAC,
-                103 => 0x6C,
-                104 => 0xB0,
-                106 => 0x48,
-                201 => 0xD0,
-                202 => 0x68,
-                203 => 0x88,
-                _ => { return Err(format!("Unsupported format version: {fv}").into()) }
-            }
-        };
-        writer.write_i16(field_size)?;
-
-        if fv >= 202 {
-            writer.write_i32(0)?;
-            writer.reserve_varint("ParamTypeOffset")?;
-            writer.write_i64(0)?;
-            writer.write_i64(0)?;
-            writer.write_i32(0)?;
-        } else if (106..200).contains(&fv) {
-            writer.reserve_varint("ParamTypeOffset")?;
-            writer.write_i64(0)?;
-            writer.write_i64(0)?;
-            writer.write_i64(0)?;
-            writer.write_i32(0)?;
-        } else {
-            writer.write_shift_jis_fixed(&self.param_type, 0x20, if fv >= 200 { 0x00 } else { 0x20 })?;
-        }
-
-        writer.write_i8(if self.big_endian { -1 } else { 0 })?;
-        writer.write_boolean(self.unicode)?;
-        writer.write_i16(fv)?;
-        if fv >= 200 {
-            writer.write_i64(0x38)?;
-        }
-
-        for (i, field) in self.fields.iter().enumerate() {
-            field.to_writer(writer, self, i)?;
-        }
-
-        if offset_strings(fv) {
-            writer.fill_varint("ParamTypeOffset", writer.position() as i64)?;
-            writer.write_shift_jis(&self.param_type, true)?;
-        }
-
-        let field_strings_start = writer.position();
-        let mut shared_string_offsets: HashMap<String, i64> = HashMap::new();
-        for (i, field) in self.fields.iter().enumerate() {
-            field.write_strings(writer, self, i, &mut shared_string_offsets)?;
-        }
-
-        // This entire heuristic seems extremely dubious
-        if fv == 104 || fv == 201 {
-            let len = writer.position() - field_strings_start;
-            if !len.is_multiple_of(0x10) {
-                writer.write_pattern((0x10 - len % 0x10) as u8, 0x00)?;
-            }
-        } else {
-            if fv >= 202 && writer.position().is_multiple_of(0x10) {
-                writer.write_pattern(0x10, 0x00)?;
-            }
-            writer.pad(0x10)?;
-        }
-        writer.fill("FileSize", writer.position() as i32)?;
         Ok(())
     }
 
@@ -430,6 +265,175 @@ impl Paramdef {
     }
 }
 
+impl IO for Paramdef {
+    ///Deserializes file data from a reader.
+    fn from_reader(reader: &mut BinaryReader) -> Result<Self, BinaryReaderError> {
+        let mut paramdef = Paramdef {
+            big_endian: reader.read_at::<i8>(0x2C)? == -1,
+            ..Default::default()
+        };
+
+        reader.big_endian = paramdef.big_endian;
+        paramdef.format_version = FormatVersion::from_i16(
+            reader.read_at::<i16>(0x2E)?
+        )?;
+        let fv = paramdef.format_version as i16;
+
+        reader.varint_long = fv >= 200;
+        
+        reader.read_i32()?; // File size
+        let header_size = reader.matches(|r| r.read_i16(), &[0x30, 0xFF])?;
+        paramdef.data_version = reader.read_i16()?;
+        let field_count = reader.read_i16()?;
+        let field_size = reader.matches(
+            |r| r.read_i16(), 
+            &[0x48, 0x68, 0x6C, 0x88, 0x8C, 0xAC, 0xB0, 0xD0]
+        )?;
+
+        if fv >= 202 {
+            reader.assert::<i32>(0)?;
+
+            //NOTE: is there a reason for shift-his instead of ASCII here?
+            let offset = reader.read_i64()?;
+            paramdef.param_type = reader.get_shift_jis(offset as u64)?;
+            reader.assert::<i64>(0)?;
+            reader.assert::<i64>(0)?;
+            reader.assert::<i32>(0)?;
+        } else if (106..200).contains(&fv) {
+            let offset = reader.read_i32()? as i64;
+            paramdef.param_type = reader.get_shift_jis(offset as u64)?;
+            reader.assert::<i64>(0)?;
+            reader.assert::<i64>(0)?;
+            reader.assert::<i64>(0)?;
+            reader.assert::<i32>(0)?;
+        } else {
+            paramdef.param_type = reader.read_shift_jis_fixed(0x20)?;
+        }
+
+        reader.matches(|r| r.read_i8(), &[0, -1])?; // big endian
+        paramdef.unicode = reader.read_boolean()?;
+        reader.matches(|r| r.read_i16(), &[0, 101, 102, 103, 104, 106, 201, 202, 203])?; // format version
+        if fv >= 200 {
+            reader.assert::<i64>(0x38)?;
+        }
+
+        if !((fv < 200 && header_size == 0x30) || (fv >= 200 && header_size == 0xFF)) {
+            return Err(format!("Unexpected header size 0x{header_size:X} for version {fv}.").into());
+        }
+
+        paramdef.basic_fields = fv == 0 && field_size == 0x68;
+
+        // Please note that for version 103 this value is wrong.
+        let field_size_ok = paramdef.basic_fields
+            || matches!(
+                (fv, field_size),
+                (101, 0x8C)
+                    | (102, 0xAC)
+                    | (103, 0x6C)
+                    | (104, 0xB0)
+                    | (106, 0x48)
+                    | (201, 0xD0)
+                    | (202, 0x68)
+                    | (203, 0x88)
+            );
+        if !field_size_ok {
+            return Err(format!("Unexpected field size 0x{field_size:X} for version {fv}.").into());
+        }
+
+        paramdef.fields = Vec::with_capacity(field_count.max(0) as usize);
+        for _ in 0..field_count {
+            let field = Field::from_reader(reader, &paramdef)?;
+            paramdef.fields.push(Rc::new(field));
+        }
+        Ok(paramdef)
+    }
+
+    fn to_writer(&mut self, writer: &mut BinaryWriter) -> Result<(), BinaryWriterError> {
+        if self.version_aware {
+            return Err("Version aware PARAMDEFs cannot be written as binary.".into());
+        }
+
+        let fv = self.format_version as i16;
+        writer.big_endian = self.big_endian;
+        writer.varint_long = fv >= 200;
+
+        writer.reserve::<i32>("FileSize")?;
+        writer.write_i16(if fv >= 200 { 0xFF } else { 0x30 })?;
+        writer.write_i16(self.data_version)?;
+        writer.write_i16(self.fields.len() as i16)?;
+
+        let field_size: i16 = if self.basic_fields && fv == 0 {
+            0x68
+        } else {
+            match fv {
+                101 => 0x8C,
+                102 => 0xAC,
+                103 => 0x6C,
+                104 => 0xB0,
+                106 => 0x48,
+                201 => 0xD0,
+                202 => 0x68,
+                203 => 0x88,
+                _ => { return Err(format!("Unsupported format version: {fv}").into()) }
+            }
+        };
+        writer.write_i16(field_size)?;
+
+        if fv >= 202 {
+            writer.write_i32(0)?;
+            writer.reserve_varint("ParamTypeOffset")?;
+            writer.write_i64(0)?;
+            writer.write_i64(0)?;
+            writer.write_i32(0)?;
+        } else if (106..200).contains(&fv) {
+            writer.reserve_varint("ParamTypeOffset")?;
+            writer.write_i64(0)?;
+            writer.write_i64(0)?;
+            writer.write_i64(0)?;
+            writer.write_i32(0)?;
+        } else {
+            writer.write_shift_jis_fixed(&self.param_type, 0x20, if fv >= 200 { 0x00 } else { 0x20 })?;
+        }
+
+        writer.write_i8(if self.big_endian { -1 } else { 0 })?;
+        writer.write_boolean(self.unicode)?;
+        writer.write_i16(fv)?;
+        if fv >= 200 {
+            writer.write_i64(0x38)?;
+        }
+
+        for (i, field) in self.fields.iter().enumerate() {
+            field.to_writer(writer, self, i)?;
+        }
+
+        if self.format_version.offset_strings() {
+            writer.fill_varint("ParamTypeOffset", writer.position() as i64)?;
+            writer.write_shift_jis(&self.param_type, true)?;
+        }
+
+        let field_strings_start = writer.position();
+        let mut shared_string_offsets: HashMap<String, i64> = HashMap::new();
+        for (i, field) in self.fields.iter().enumerate() {
+            field.write_strings(writer, self, i, &mut shared_string_offsets)?;
+        }
+
+        // This entire heuristic seems extremely dubious
+        if fv == 104 || fv == 201 {
+            let len = writer.position() - field_strings_start;
+            if !len.is_multiple_of(0x10) {
+                writer.write_pattern((0x10 - len % 0x10) as u8, 0x00)?;
+            }
+        } else {
+            if fv >= 202 && writer.position().is_multiple_of(0x10) {
+                writer.write_pattern(0x10, 0x00)?;
+            }
+            writer.pad(0x10)?;
+        }
+        writer.fill("FileSize", writer.position() as i32)?;
+        Ok(())
+    }
+}
+
 impl std::fmt::Display for Paramdef {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{} v{}", self.param_type, self.data_version)
@@ -490,7 +494,8 @@ impl Default for Field {
     }
 }
 
-// Helpers mirroring `Convert.ToXxx(object)` where null converts to zero.
+//helpers
+
 fn opt_f32(v: &Option<CellValue>) -> Result<f32, FerrisoulsError> {
     Ok(match v {
         None => 0.0,
@@ -518,6 +523,7 @@ fn opt_i32(v: &Option<CellValue>) -> Result<i32, FerrisoulsError> {
     })
 }
 
+
 impl Field {
     pub fn new(def: Option<&Paramdef>, display_type: DefType, internal_name: &str) -> Self {
         Field {
@@ -544,9 +550,9 @@ impl Field {
     }
 
     pub fn from_reader(reader: &mut BinaryReader, def: &Paramdef) -> Result<Self, BinaryReaderError> {
-        let fv = def.format_version;
+        let fv = def.format_version as i16;
 
-        let display_name = if offset_strings(fv) {
+        let display_name = if def.format_version.offset_strings() {
             let offset = reader.read_varint()?;
             reader.get_utf16(offset as u64)?
         } else if def.unicode {
@@ -615,7 +621,7 @@ impl Field {
             });
         }
 
-        field.internal_type = if offset_strings(fv) {
+        field.internal_type = if def.format_version.offset_strings() {
             let offset = reader.read_varint()?;
             reader.get_ascii(offset as u64)?.trim().to_string()
         } else {
@@ -624,7 +630,7 @@ impl Field {
 
         field.bit_size = -1;
         if fv >= 102 {
-            let mut internal_name = if offset_strings(fv) {
+            let mut internal_name = if def.format_version.offset_strings() {
                 let offset = reader.read_varint()?;
                 reader.get_ascii(offset as u64)?.trim().to_string()
             } else {
@@ -730,9 +736,9 @@ impl Field {
     }
 
     pub fn to_writer(&self, writer: &mut BinaryWriter, def: &Paramdef, index: usize) -> Result<(), FerrisoulsError> {
-        let fv = def.format_version;
+        let fv = def.format_version as i16;
 
-        if offset_strings(fv) {
+        if def.format_version.offset_strings() {
             writer.reserve_varint(format!("DisplayNameOffset{index}"))?;
         } else if def.unicode {
             writer.write_utf16_fixed(&self.display_name, 0x40, if fv >= 104 { 0x00 } else { 0x20 })?;
@@ -762,13 +768,13 @@ impl Field {
 
         writer.reserve_varint(format!("DescriptionOffset{index}"))?;
 
-        if offset_strings(fv) {
+        if def.format_version.offset_strings() {
             writer.reserve_varint(format!("InternalTypeOffset{index}"))?;
         } else {
             writer.write_shift_jis_fixed(&self.internal_type, 0x20, padding)?;
         }
 
-        if offset_strings(fv) {
+        if def.format_version.offset_strings() {
             writer.reserve_varint(format!("InternalNameOffset{index}"))?;
         } else if fv >= 102 {
             writer.write_shift_jis_fixed(&self.make_internal_name(), 0x20, padding)?;
@@ -822,9 +828,9 @@ impl Field {
     }
 
     pub fn write_strings(&self, writer: &mut BinaryWriter, def: &Paramdef, index: usize, shared_string_offsets: &mut HashMap<String, i64>) -> Result<(), BinaryWriterError> {
-        let fv = def.format_version;
+        let fv = def.format_version as i16;
 
-        if offset_strings(fv) {
+        if def.format_version.offset_strings() {
             writer.fill_varint(format!("DisplayNameOffset{index}"), writer.position() as i64)?;
             writer.write_utf16(&self.display_name, true)?;
         }
@@ -844,7 +850,7 @@ impl Field {
         }
         writer.fill_varint(format!("DescriptionOffset{index}"), description_offset as i64)?;
 
-        if offset_strings(fv) {
+        if def.format_version.offset_strings() {
             writer.fill_varint(format!("InternalTypeOffset{index}"), writer.position() as i64)?;
             writer.write_ascii(&self.internal_type, true)?;
 

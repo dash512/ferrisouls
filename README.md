@@ -8,12 +8,12 @@
   
 ## Features:
  - Oodle implementation for decompressing files (supports versions 6, 8 and 9)
- - DCX header reading and type detection
- - WIP swizzle/deswizzle functionality for console textures
-    - Decently optimized morton/z-order algorithms for 8x8 tiles
+ - DCX compression, decompression, and header verification
+ - Swizzle/deswizzle functionality for console textures
  - DXGI enums with important info and descriptions
  - Basic binary readers and writers
- - Regulation decryption
+ - Regulation and sl2 decryption
+ - Some useful functions for working with files
   
   
 ## Supported Formats:
@@ -45,7 +45,7 @@
 | EMELD | ✅ |
 | EMEVD | ✅ |
 | ENFL | ⁉️ |
-| ESD | ⚠️ |
+| ESD | ✅ |
 | F2TR | ⁉️ |
 | FFXDLSE | ❌ |
 | FLVER | ⚠️ |
@@ -64,7 +64,7 @@
 | NVM | ❌ |
 | PARAM | ✅ |
 | PARAMDEF | ✅ |
-| PARAMTDF | ⚠️ |
+| PARAMTDF | ✅ |
 | PMDCL | ⁉️ |
 | RMB | ⚠️ |
 | TAE3 | ⚠️ |
@@ -84,7 +84,7 @@ Huge thanks and respects to everyone who worked on these projects:
  - [fstools-rs](https://github.com/soulsmods/fstools-rs) - An alternative to this project. No code was used but I want to show appreciation for it regardless.
  - [Paramdex](https://github.com/soulsmods/Paramdex) - Assorted data required to read Params.
  - [UXM](https://github.com/JKAnderson/UXM) + [Nuxe](https://github.com/JKAnderson/Nuxe) - Game data unpackers that are required before modding is even possible.
- - [Oodle](https://www.radgametools.com/oodle.htm) - A compression codec used in all modern games, created by RAD Game Tools. The library is not redistributed in this repo, and is required by the user to be loaded at runtime.
+ - [Oodle](https://www.radgametools.com/oodle.htm) - A compression codec used in all modern games, created by RAD Game Tools. The library is not redistributed in this repo, but is required by the user to be loaded at runtime.
 
 
 ## Licensing
