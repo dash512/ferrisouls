@@ -65,6 +65,7 @@
 | PARAM | ✅ |
 | PARAMDEF | ✅ |
 | PARAMTDF | ✅ |
+| PARAMDBP | ⚠️ |
 | PMDCL | ⁉️ |
 | RMB | ⚠️ |
 | TAE3 | ⚠️ |
