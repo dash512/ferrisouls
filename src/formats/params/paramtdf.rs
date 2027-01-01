@@ -93,8 +93,10 @@ impl Paramtdf {
     }
 }
 
-impl ToString for Paramtdf {
-    fn to_string(&self) -> String { format!("{:?} {}", self.deftype, self.name) }
+impl Display for Paramtdf {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?} {}", self.deftype, self.name)
+    }
 }
 
 impl Binder for Paramtdf {
@@ -133,8 +135,10 @@ pub struct Entry {
     pub value: Value
 }
 
-impl ToString for Entry {
-    fn to_string(&self) -> String { format!("{}", self.value) }
+impl Display for Entry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.value)
+    }
 }
 
 impl BinderEntry for Entry {

@@ -22,7 +22,7 @@ pub fn get_default_format(ty: DefType) -> String {
 }
 
 fn variable(def: Option<&Paramdef>) -> bool {
-    def.map(|d| d.variable_editor_value_types()).unwrap_or(false)
+    def.map(|d| d.format_version.variable_values()).unwrap_or(false)
 }
 
 fn f(v: f32) -> Option<CellValue> {
